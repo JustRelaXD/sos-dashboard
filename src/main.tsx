@@ -48,7 +48,9 @@ import {
   type RouteResponse
 } from './planner';
 import { dispatchSitlMission, getSitlStatus, subscribeSitlTelemetry, type SitlPhase } from './sitl';
-import { patialaConfig } from './patiala';
+import { patialaConfig, type PatialaScenario } from './patiala';
+import { mangaloreConfig } from './mangalore';
+import { fetchPhoneStatus, resolvePhoneSos } from './phoneSos';
 import './studio.css';
 
 type FeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Geometry, Record<string, unknown>>;
@@ -160,7 +162,135 @@ type SafetyConfig = {
 };
 
 const emptyCollection: FeatureCollection = { type: 'FeatureCollection', features: [] };
-const center: Coordinate = patialaConfig.center;
+const DEFAULT_CITY_ID = 'mangalore';
+const SPARES_PER_STATION = 6;
+
+type LocalGrid = {
+  config: SafetyConfig;
+  drones: Drone[];
+  heatPoints: Array<[number, number, number]>;
+  alerts: Alert[];
+  safeWalkUsers: SafeWalkUser[];
+  bounds: PatialaScenario['bounds'];
+  version: number;
+};
+
+function reserveIdFor(cityId: string, index: number) {
+  if (cityId === 'patiala') return `RSV-${String(index + 1).padStart(2, '0')}`;
+  const slug = cityId === 'mangalore' ? 'MLR' : cityId.slice(0, 3).toUpperCase();
+  return `${slug}-RSV-${String(index + 1).padStart(2, '0')}`;
+}
+
+function localGridFrom(scenario: PatialaScenario, cityId: string): LocalGrid {
+  const patrolDrones: Drone[] = scenario.corridors.map((corridor, index) => {
+    const seed = scenario.drones[index];
+    const station = scenario.stations.find((item) => item.id === corridor.stationId);
+    const loop = patrolZoneRing(corridor.dangerZones.map((zone) => zone.coordinate));
+    return {
+      id: seed.id,
+      label: seed.label,
+      stationId: station ? station.id : null,
+      status: 'Patrol' as const,
+      battery: seed.battery,
+      response: seed.response,
+      position: station ? station.coordinate : scenario.center,
+      routeName: corridor.name,
+      route: loop
+    };
+  });
+  const stations: SafetyConfig['stations'] = scenario.stations.map((station, index) => ({
+    id: station.id,
+    name: station.name,
+    coordinate: station.coordinate,
+    droneId: scenario.corridors.find((corridor) => corridor.stationId === station.id)?.droneId || null,
+    reserveDroneId: reserveIdFor(cityId, index)
+  }));
+  const reserveDrones: Drone[] = patrolDrones.map((drone, index) => ({
+    ...drone,
+    id: reserveIdFor(cityId, index),
+    label: `${drone.label} Reserve`,
+    status: 'Standby' as const,
+    role: 'Reserve' as const,
+    response: 'standby',
+    coverageForDroneId: drone.id,
+    routeName: `${drone.routeName} coverage`
+  }));
+  const spareDrones: Drone[] = stations.flatMap((station) =>
+    Array.from({ length: SPARES_PER_STATION }, (_, index) => ({
+      id: `SPR-${station.id}-${index + 1}`,
+      label: `${station.name} spare`,
+      stationId: station.id,
+      status: 'Standby' as const,
+      role: 'Spare' as const,
+      battery: 86 + (index % 3) * 3,
+      response: 'standby',
+      position: station.coordinate,
+      route: [] as Coordinate[],
+      routeName: `${station.name} spare pool`
+    }))
+  );
+  const drones = [...patrolDrones, ...reserveDrones, ...spareDrones];
+  const dangerZones = scenario.corridors.flatMap((corridor) =>
+    corridor.dangerZones.map((zone) => ({
+      id: zone.id,
+      name: zone.label,
+      category: zone.category,
+      severity: zone.severity,
+      coordinate: zone.coordinate,
+      radiusM: 170
+    }))
+  );
+  return {
+    config: {
+      city: { id: cityId, name: scenario.name, country: 'India', center: scenario.center, zoom: scenario.initialZoom },
+      stations,
+      drones,
+      patrolPoints: scenario.patrolPoints,
+      dangerZones,
+      planner: { gridResolutionM: null }
+    },
+    drones,
+    heatPoints: scenario.heatPoints,
+    alerts: scenario.seededAlerts,
+    safeWalkUsers: scenario.safeWalkUsers.map((user) => ({ ...user, status: 'waiting' as const, progress: 0 })),
+    bounds: scenario.bounds,
+    version: scenario.version
+  };
+}
+
+const LOCAL_GRIDS: Record<string, LocalGrid> = {
+  mangalore: localGridFrom(mangaloreConfig, 'mangalore'),
+  patiala: localGridFrom(patialaConfig, 'patiala')
+};
+
+const CORRIDORS_BY_CITY: Record<string, PatialaScenario['corridors']> = {
+  mangalore: mangaloreConfig.corridors,
+  patiala: patialaConfig.corridors
+};
+
+function gridFor(cityId: string): LocalGrid {
+  return LOCAL_GRIDS[cityId] ?? LOCAL_GRIDS[DEFAULT_CITY_ID];
+}
+
+const builtinCitySummaries: CitySummary[] = Object.values(LOCAL_GRIDS).map((grid) => ({
+  id: grid.config.city.id,
+  name: grid.config.city.name,
+  country: grid.config.city.country,
+  center: grid.config.city.center,
+  zoom: grid.config.city.zoom,
+  stations: grid.config.stations.length,
+  drones: grid.drones.filter((drone) => drone.role !== 'Spare').length,
+  dangerZones: grid.config.dangerZones.length
+}));
+
+function mergeCityLists(remote: CitySummary[]): CitySummary[] {
+  const byId = new Map<string, CitySummary>();
+  builtinCitySummaries.forEach((city) => byId.set(city.id, city));
+  remote.forEach((city) => byId.set(city.id, city));
+  const preferred = [DEFAULT_CITY_ID, 'patiala'];
+  const rest = [...byId.values()].filter((city) => !preferred.includes(city.id));
+  return [...preferred.map((id) => byId.get(id)).filter((city): city is CitySummary => Boolean(city)), ...rest];
+}
 
 const sources = {
   patrolRoutes: 'patrolRoutes',
@@ -201,92 +331,9 @@ const lightOsmStyle: maplibregl.StyleSpecification = {
   ]
 };
 
-const initialDrones: Drone[] = patialaConfig.corridors.map((corridor, index) => {
-  const seed = patialaConfig.drones[index];
-  const station = patialaConfig.stations.find((station) => station.id === corridor.stationId);
-  // The un-optimized loop first (station -> danger zones -> station); the
-  // route planner replaces these with building-avoiding loops at startup.
-  const loop = patrolZoneRing(corridor.dangerZones.map((zone) => zone.coordinate));
-  return {
-    id: seed.id,
-    label: seed.label,
-    stationId: station ? station.id : null,
-    status: 'Patrol',
-    battery: seed.battery,
-    response: seed.response,
-    position: station ? station.coordinate : patialaConfig.center,
-    routeName: corridor.name,
-    route: loop
-  };
-});
+const defaultSafetyConfig: SafetyConfig = LOCAL_GRIDS[DEFAULT_CITY_ID].config;
+const allInitialDrones = LOCAL_GRIDS[DEFAULT_CITY_ID].drones;
 
-const droneStations: SafetyConfig['stations'] = patialaConfig.stations.map((station, index) => ({
-  id: station.id,
-  name: station.name,
-  coordinate: station.coordinate,
-  droneId: patialaConfig.corridors.find((corridor) => corridor.stationId === station.id)?.droneId || null,
-  reserveDroneId: `RSV-${String(index + 1).padStart(2, '0')}`
-}));
-
-const reserveDrones: Drone[] = initialDrones.map((drone, index) => ({
-  ...drone,
-  id: `RSV-${String(index + 1).padStart(2, '0')}`,
-  label: `${drone.label} Reserve`,
-  status: 'Standby',
-  role: 'Reserve',
-  response: 'standby',
-  coverageForDroneId: drone.id,
-  routeName: `${drone.routeName} coverage`
-}));
-
-// Spare pool: a few extra drones parked at every station.  They are invisible
-// on the dashboard while standing by, but dispatch falls back to them whenever
-// a corridor's designated reserve is already busy - so the demo never runs out
-// of drones.  The backend keeps the same pool in Neon (role 'Spare').
-const SPARES_PER_STATION = 6;
-
-const spareDrones: Drone[] = droneStations.flatMap((station) =>
-  Array.from({ length: SPARES_PER_STATION }, (_, index) => ({
-    id: `SPR-${station.id}-${index + 1}`,
-    label: `${station.name} spare`,
-    stationId: station.id,
-    status: 'Standby' as const,
-    role: 'Spare' as const,
-    battery: 86 + (index % 3) * 3,
-    response: 'standby',
-    position: station.coordinate,
-    route: [],
-    routeName: `${station.name} spare pool`
-  }))
-);
-
-const allInitialDrones = [...initialDrones, ...reserveDrones, ...spareDrones];
-
-const hotspots: Array<{ id: string; label: string; coordinate: Coordinate; severity: number; category: string }> = patialaConfig.corridors.flatMap((corridor) =>
-  corridor.dangerZones.map((zone) => ({
-    id: zone.id,
-    label: zone.label,
-    coordinate: zone.coordinate,
-    severity: zone.severity,
-    category: zone.category
-  }))
-);
-
-const defaultSafetyConfig: SafetyConfig = {
-  city: { id: 'patiala', name: patialaConfig.name, country: 'India', center, zoom: patialaConfig.initialZoom },
-  stations: droneStations,
-  drones: allInitialDrones,
-  patrolPoints: patialaConfig.patrolPoints,
-  dangerZones: hotspots.map((hotspot) => ({ id: hotspot.id, name: hotspot.label, category: hotspot.category, severity: hotspot.severity, coordinate: hotspot.coordinate, radiusM: 170 })),
-  // null = auto: the route planner starts on a fast 10 m grid and only
-  // refines to 5 m / 2.5 m when no corridor exists at the coarse grid.  A
-  // fixed number forces that grid for every route.
-  planner: { gridResolutionM: null }
-};
-
-// Start with the city centre/zoom but no command-grid geometry, so the map
-// never flashes the seed layout before the Neon profile arrives.  The config
-// fetch (or its fallback timer) populates stations/drones/zones within ~2s.
 const emptySafetyConfig: SafetyConfig = {
   city: defaultSafetyConfig.city,
   stations: [],
@@ -296,13 +343,49 @@ const emptySafetyConfig: SafetyConfig = {
   planner: defaultSafetyConfig.planner
 };
 
-const heatPoints = patialaConfig.heatPoints;
+let demoBounds = { ...LOCAL_GRIDS[DEFAULT_CITY_ID].bounds };
 
-const seededAlerts: Alert[] = patialaConfig.seededAlerts;
+function setOperatingBounds(center: Coordinate, span = 0.35) {
+  demoBounds = {
+    west: center[0] - span,
+    east: center[0] + span,
+    south: center[1] - span,
+    north: center[1] + span
+  };
+}
 
-const seededSafeWalkUsers: SafeWalkUser[] = patialaConfig.safeWalkUsers.map((user) => ({ ...user, status: 'waiting' as const, progress: 0 }));
+function shiftCoord(coord: Coordinate, dLng: number, dLat: number): Coordinate {
+  return [coord[0] + dLng, coord[1] + dLat];
+}
 
-const demoBounds = patialaConfig.bounds;
+function relocateConfigTo(config: SafetyConfig, target: Coordinate): SafetyConfig {
+  const [oldLng, oldLat] = config.city.center;
+  const dLng = target[0] - oldLng;
+  const dLat = target[1] - oldLat;
+  if (Math.abs(dLng) < 1e-6 && Math.abs(dLat) < 1e-6) return config;
+  return {
+    ...config,
+    city: { ...config.city, center: target },
+    stations: config.stations.map((station) => ({
+      ...station,
+      coordinate: shiftCoord(station.coordinate, dLng, dLat)
+    })),
+    drones: config.drones.map((drone) => ({
+      ...drone,
+      position: shiftCoord(drone.position, dLng, dLat),
+      route: drone.route.map((point) => shiftCoord(point, dLng, dLat))
+    })),
+    patrolPoints: config.patrolPoints.map((point) => ({
+      ...point,
+      coordinate: shiftCoord(point.coordinate, dLng, dLat)
+    })),
+    dangerZones: config.dangerZones.map((zone) => ({
+      ...zone,
+      coordinate: shiftCoord(zone.coordinate, dLng, dLat),
+      ring: zone.ring ? zone.ring.map((point) => shiftCoord(point, dLng, dLat)) : zone.ring
+    }))
+  };
+}
 
 const DETAIL_LAYER_MIN_ZOOM = 11.6;
 const ROUTE_LAYER_OPACITIES: Record<string, number> = {
@@ -317,7 +400,10 @@ const ROUTE_FADE_DURATION = 0.8;
 // localStorage key for the once-computed optimized patrol loops.  Bump the
 // scenario `version` in patiala.ts (or hit "Regenerate Patrol Routes") to
 // force a fresh optimization when danger zones change.
-const PATROL_CACHE_KEY = 'patiala-patrol-routes-v3';
+function patrolCacheKey(cityId: string) {
+  const version = LOCAL_GRIDS[cityId]?.version ?? 1;
+  return `sos-dashboard:patrol-${cityId}-v${version}`;
+}
 
 /** Reserve + spare drones form the station pool: they never patrol on their
  *  own, are hidden from the dashboard while standing by, and exist only to
@@ -419,12 +505,17 @@ function nearestStationId(coordinate: Coordinate, stations: Array<{ id: string; 
  *  extend patrol coverage. Shared by the map patrol generator and the
  *  Command Studio preview. */
 function zonesForPatrolDrone(drone: Drone, config: SafetyConfig): { station: SafetyConfig['stations'][number]; zones: SafetyConfig['dangerZones'] } | null {
-  const corridor = patialaConfig.corridors.find((corridor) => corridor.droneId === drone.id);
-  const station = config.stations.find((station) => station.id === (corridor?.stationId ?? drone.stationId ?? ''));
+  const corridors = CORRIDORS_BY_CITY[config.city.id] ?? [];
+  const corridor = corridors.find((item) => item.droneId === drone.id);
+  const station = config.stations.find((item) => item.id === (corridor?.stationId ?? drone.stationId ?? ''));
   if (!station) return null;
+  if (!corridors.length) {
+    const nearby = config.dangerZones.filter((zone) => nearestStationId(zone.coordinate, config.stations) === station.id);
+    return { station, zones: nearby };
+  }
   const corridorZoneIds = new Set(corridor?.dangerZones.map((zone) => zone.id) ?? []);
   const corridorZones = config.dangerZones.filter((zone) => corridorZoneIds.has(zone.id));
-  const claimedIds = new Set(patialaConfig.corridors.flatMap((corridor) => corridor.dangerZones.map((zone) => zone.id)));
+  const claimedIds = new Set(corridors.flatMap((item) => item.dangerZones.map((zone) => zone.id)));
   const extras = config.dangerZones.filter((zone) => !claimedIds.has(zone.id) && nearestStationId(zone.coordinate, config.stations) === station.id);
   return { station, zones: [...corridorZones, ...extras] };
 }
@@ -480,9 +571,10 @@ function App() {
   // The config + sos-log effects key off this, so switching cities reloads
   // the whole grid, log, and incident panel.
   const [activeCityId, setActiveCityId] = useState<string>(() => {
-    try { return window.localStorage.getItem('sos-dashboard:activeCity') || 'patiala'; } catch { return 'patiala'; }
+    try { return window.localStorage.getItem('sos-dashboard:activeCity') || DEFAULT_CITY_ID; } catch { return DEFAULT_CITY_ID; }
   });
-  const [cities, setCities] = useState<CitySummary[]>([]);
+  const [heatPoints, setHeatPoints] = useState(() => gridFor(DEFAULT_CITY_ID).heatPoints);
+  const [cities, setCities] = useState<CitySummary[]>(builtinCitySummaries);
   // Local ArduPilot SITL bridge status (polled).  Dispatch uses the ref so it
   // always reads the freshest value without re-subscribing effects; the state
   // only drives the small SITL/SIM pill in the top bar.
@@ -492,13 +584,13 @@ function App() {
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioTab, setStudioTab] = useState<StudioTab>('city');
   const [drones, setDrones] = useState<Drone[]>([]);
-  const [alerts, setAlerts] = useState<Alert[]>(() => seededAlerts.map((alert) => ({ ...alert, coordinate: ensureLandCoordinate(alert.coordinate) })));
+  const [alerts, setAlerts] = useState<Alert[]>(() => gridFor(DEFAULT_CITY_ID).alerts.map((alert) => ({ ...alert, coordinate: ensureLandCoordinate(alert.coordinate) })));
   const [timeline, setTimeline] = useState<TimelineEvent[]>([
     { time: 'Now', label: 'Operations online', detail: 'Drone patrol grid synced with high-risk zones.' },
     { time: '01:12', label: 'Patrol route refresh', detail: '4 drones assigned to safety corridors.' },
     { time: '02:48', label: 'Video AI standby', detail: 'YOLOv8 service listed for backend integration.' }
   ]);
-  const [toast, setToast] = useState('Syncing Patiala command grid...');
+  const [toast, setToast] = useState('Syncing Mangalore command grid...');
   const [routeProgress, setRouteProgress] = useState(0);
   const [safeWalk, setSafeWalk] = useState<SafeWalk>({ origin: null, destination: null, eta: 0, status: 'Select origin on map' });
   const [operationsOpen, setOperationsOpen] = useState(false);
@@ -513,9 +605,11 @@ function App() {
   // the SOS panel and sidebar when the set of active calls changes.
   const [activeSosIds, setActiveSosIds] = useState<string[]>([]);
   const sosBannerTimersRef = useRef<number[]>([]);
+  const phoneUserBySosIdRef = useRef(new globalThis.Map<string, string>());
+  const beginSosRef = useRef<(alert: Alert, showPostArrivalBanners?: boolean) => boolean>(() => false);
   const [sosLog, setSosLog] = useState<SosLogEntry[]>([]);
   const [sosLogExpanded, setSosLogExpanded] = useState(false);
-  const [safeWalkUsers, setSafeWalkUsers] = useState<SafeWalkUser[]>(() => seededSafeWalkUsers.map((u) => ({ ...u, origin: ensureLandCoordinate(u.origin), destination: ensureLandCoordinate(u.destination) })));
+  const [safeWalkUsers, setSafeWalkUsers] = useState<SafeWalkUser[]>(() => gridFor(DEFAULT_CITY_ID).safeWalkUsers.map((u) => ({ ...u, origin: ensureLandCoordinate(u.origin), destination: ensureLandCoordinate(u.destination) })));
   const [selectedSafeWalkUserId, setSelectedSafeWalkUserId] = useState<string | null>(null);
   const safeWalkTweensRef = useRef(new globalThis.Map<string, gsap.core.Tween>());
 
@@ -538,12 +632,22 @@ function App() {
     let cancelled = false;
     let settled = false;
 
+    const applyLocal = (cityId: string, message: string) => {
+      const local = gridFor(cityId);
+      setOperatingBounds(local.config.city.center);
+      setSafetyConfig(local.config);
+      setDrones(local.drones);
+      setHeatPoints(local.heatPoints);
+      setAlerts(local.alerts.map((alert) => ({ ...alert, coordinate: ensureLandCoordinate(alert.coordinate) })));
+      setSafeWalkUsers(local.safeWalkUsers.map((user) => ({ ...user, origin: ensureLandCoordinate(user.origin), destination: ensureLandCoordinate(user.destination) })));
+      setToast(message);
+      mapRef.current?.easeTo({ center: local.config.city.center, zoom: local.config.city.zoom, duration: 900 });
+    };
+
     const fallback = (message: string) => {
       if (cancelled || settled) return;
       settled = true;
-      setSafetyConfig(defaultSafetyConfig);
-      setDrones(allInitialDrones);
-      setToast(message);
+      applyLocal(activeCityId, message);
     };
 
     // If Neon is slow, don't leave the command center blank - fall back to
@@ -559,14 +663,21 @@ function App() {
         window.clearTimeout(fallbackTimer);
         if (cancelled) return;
         // server has no profile for this city yet - keep the local grid
-        if (!config) {
+        if (!config || !config.stations?.length) {
           fallback('Using local command grid (no saved profile yet)');
           return;
         }
         settled = true;
+        const local = LOCAL_GRIDS[activeCityId];
+        if (local) {
+          setHeatPoints(local.heatPoints);
+          setAlerts(local.alerts.map((alert) => ({ ...alert, coordinate: ensureLandCoordinate(alert.coordinate) })));
+          setSafeWalkUsers(local.safeWalkUsers.map((user) => ({ ...user, origin: ensureLandCoordinate(user.origin), destination: ensureLandCoordinate(user.destination) })));
+        }
+        setOperatingBounds(config.city.center);
         setSafetyConfig(config);
         setDrones(config.drones);
-        setToast(`${config.city.name} command grid loaded from Neon`);
+        setToast(`${config.city.name} command grid loaded`);
         mapRef.current?.easeTo({ center: config.city.center, zoom: config.city.zoom, duration: 900 });
       })
       .catch(() => {
@@ -609,11 +720,13 @@ function App() {
       const response = await fetch('/api/safety/cities');
       if (!response.ok) throw new Error('cities unavailable');
       const data = await response.json() as { cities: CitySummary[] };
-      const list = Array.isArray(data.cities) ? data.cities : [];
+      const list = mergeCityLists(Array.isArray(data.cities) ? data.cities : []);
       setCities(list);
       return list;
     } catch {
-      return [];
+      const list = mergeCityLists([]);
+      setCities(list);
+      return list;
     }
   }, []);
 
@@ -646,7 +759,7 @@ function App() {
       const response = await fetch(`/api/safety/cities/${encodeURIComponent(cityId)}`, { method: 'DELETE' });
       if (!response.ok) throw new Error('Could not delete city');
       const remaining = await refreshCities();
-      if (cityId === activeCityId) switchCity(remaining.length ? remaining[0].id : 'patiala');
+      if (cityId === activeCityId) switchCity(remaining.length ? remaining[0].id : DEFAULT_CITY_ID);
       setToast('City deleted');
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Could not delete city');
@@ -714,7 +827,7 @@ function App() {
     const configuredZones = safetyConfig.dangerZones.map((zone) => turf.point(zone.coordinate, { intensity: zone.severity * 2 }));
     const alertPoints = alerts.map((alert) => turf.point(alert.coordinate, { intensity: alert.priority === 'Critical' ? 2 : 1.5 }));
     return featureCollection([...points, ...configuredZones, ...alertPoints]);
-  }, [alerts, safetyConfig.dangerZones]);
+  }, [alerts, heatPoints, safetyConfig.dangerZones]);
 
   useEffect(() => {
     if (!mapNode.current || mapRef.current) return;
@@ -1036,7 +1149,7 @@ function App() {
         setToast(wasAdjusted ? 'Origin moved to nearest safe spot outside no-fly zones. Choose destination.' : 'Origin locked. Choose destination.');
       } else {
         setSafeWalk((current) => {
-          buildSafeWalk(current.origin || patialaConfig.center, coordinate).then((next) => setSafeWalk(next));
+          buildSafeWalk(current.origin || safetyConfigRef.current.city.center, coordinate).then((next) => setSafeWalk(next));
           return current;
         });
         safeClickModeRef.current = null;
@@ -1381,10 +1494,11 @@ function App() {
     const signature = scenarioSignature(config);
     if (!force) {
       try {
-        const cached = localStorage.getItem(PATROL_CACHE_KEY);
+        const cached = localStorage.getItem(patrolCacheKey(config.city.id));
         if (cached) {
           const parsed = JSON.parse(cached) as { version: number; signature: string; routes: Record<string, Coordinate[]> };
-          if (parsed.version === patialaConfig.version && parsed.signature === signature && parsed.routes) return parsed.routes;
+          const version = LOCAL_GRIDS[config.city.id]?.version ?? 1;
+          if (parsed.version === version && parsed.signature === signature && parsed.routes) return parsed.routes;
         }
       } catch { /* ignore corrupted cache */ }
     }
@@ -1398,7 +1512,7 @@ function App() {
       routes[drone.id] = redZones.length ? await dodgeRedZonesInRing(hull, redZones) : hull;
     }
     try {
-      localStorage.setItem(PATROL_CACHE_KEY, JSON.stringify({ version: patialaConfig.version, signature, routes }));
+      localStorage.setItem(patrolCacheKey(config.city.id), JSON.stringify({ version: LOCAL_GRIDS[config.city.id]?.version ?? 1, signature, routes }));
     } catch { /* storage full / private mode - patrols still work this session */ }
     return routes;
   }
@@ -1416,7 +1530,7 @@ function App() {
   /** Regenerate patrol routes from scratch (ignores the cache) - use when a
    *  new danger zone is added or the operator wants a fresh optimization. */
   function handleRegeneratePatrolRoutes() {
-    try { localStorage.removeItem(PATROL_CACHE_KEY); } catch { /* ignore */ }
+    try { localStorage.removeItem(patrolCacheKey(safetyConfigRef.current.city.id)); } catch { /* ignore */ }
     setToast('Rebuilding patrol zones...');
     generatePatrolRoutes(true).then((routes) => applyOptimizedRoutes(routes));
   }
@@ -1728,20 +1842,25 @@ function App() {
   function deriveIncidentContext(coordinate: Coordinate) {
     const zones = safetyConfigRef.current.dangerZones || [];
     const points = safetyConfigRef.current.patrolPoints || [];
-    let nearestZone: { name: string; distance: number } | null = null;
-    let nearestPoint: { name: string; distance: number } | null = null;
+    let street = safetyConfigRef.current.city.name;
+    let landmark = 'City center';
+    let zoneDistance = Infinity;
+    let pointDistance = Infinity;
     zones.forEach((zone) => {
       const distance = turf.distance(turf.point(coordinate), turf.point(zone.coordinate), { units: 'kilometers' });
-      if (!nearestZone || distance < nearestZone.distance) nearestZone = { name: zone.name, distance };
+      if (distance < zoneDistance) {
+        zoneDistance = distance;
+        landmark = zone.name;
+      }
     });
     points.forEach((point) => {
       const distance = turf.distance(turf.point(coordinate), turf.point(point.coordinate), { units: 'kilometers' });
-      if (!nearestPoint || distance < nearestPoint.distance) nearestPoint = { name: point.name, distance };
+      if (distance < pointDistance) {
+        pointDistance = distance;
+        street = `${point.name} area`;
+      }
     });
-    return {
-      street: nearestPoint ? `${nearestPoint.name} area` : 'Patiala',
-      landmark: nearestZone ? nearestZone.name : 'City center'
-    };
+    return { street, landmark };
   }
 
   /** True while at least one SOS response is in flight (drives the guards that
@@ -1855,6 +1974,11 @@ function App() {
       setSosTargetVisible(false);
     }
     setToast('SOS ended; dispatched drone returning to patrol');
+    const phoneUser = phoneUserBySosIdRef.current.get(sosId);
+    if (phoneUser) {
+      resolvePhoneSos(phoneUser);
+      phoneUserBySosIdRef.current.delete(sosId);
+    }
   }
 
   function endSosResponse(sosId: string) {
@@ -1926,6 +2050,71 @@ function App() {
     });
     return true;
   }
+
+  beginSosRef.current = beginSosSequence;
+
+  function maybeRelocateFleet(target: Coordinate) {
+    const currentCenter = safetyConfigRef.current.city.center;
+    const km = turf.distance(turf.point(currentCenter), turf.point(target), { units: 'kilometers' });
+    if (!Number.isFinite(km) || km < 12) {
+      setOperatingBounds(currentCenter);
+      mapRef.current?.easeTo({ center: target, zoom: Math.max(safetyConfigRef.current.city.zoom, 13), duration: 700 });
+      return;
+    }
+    const next = relocateConfigTo(safetyConfigRef.current, target);
+    setOperatingBounds(target);
+    safetyConfigRef.current = next;
+    dronesRef.current = next.drones;
+    next.drones.forEach((drone) => {
+      if (!busyDronesRef.current.has(drone.id)) {
+        liveDronePositionsRef.current.set(drone.id, drone.position);
+      }
+    });
+    setSafetyConfig(next);
+    setDrones(next.drones);
+    setToast(`Patrol grid moved to the caller (${km.toFixed(1)} km from previous city center)`);
+    mapRef.current?.easeTo({ center: target, zoom: 13.2, duration: 900 });
+  }
+
+  useEffect(() => {
+    if (!mapReady) return;
+    let cancelled = false;
+    const poll = async () => {
+      const data = await fetchPhoneStatus();
+      if (cancelled || !data) return;
+      for (const mission of data.active_missions || []) {
+        const loc = mission.current_location;
+        if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) continue;
+        if (loc.latitude === 0 && loc.longitude === 0) continue;
+        const sosId = mission.event_id || `phone-${mission.user_id}`;
+        const coordinate: Coordinate = [loc.longitude, loc.latitude];
+        phoneUserBySosIdRef.current.set(sosId, mission.user_id);
+        if (sosResponsesRef.current.has(sosId)) {
+          const response = sosResponsesRef.current.get(sosId);
+          if (response) response.alert.coordinate = coordinate;
+          setAlerts((current) => current.map((alert) => alert.id === sosId ? { ...alert, coordinate } : alert));
+          continue;
+        }
+        const label = (data.recent_sos_events || []).find((event) => event.user_id === mission.user_id)?.display_name
+          || mission.user_id;
+        maybeRelocateFleet(coordinate);
+        beginSosRef.current({
+          id: sosId,
+          label,
+          priority: 'Critical',
+          status: 'Drone dispatching',
+          coordinate,
+          time: 'Just now'
+        });
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [mapReady]);
 
   /** Enter/leave "Choose Location" mode: the next map click places the SOS
    *  exactly where the operator clicks (clamped to the operating area). */
@@ -2341,7 +2530,7 @@ function App() {
       return;
     }
     setActiveView('safewalk');
-    const resetUsers = seededSafeWalkUsers.map((u) => ({ ...u, origin: ensureLandCoordinate(u.origin), destination: ensureLandCoordinate(u.destination), status: 'waiting' as const, progress: 0, assignedDroneId: undefined }));
+    const resetUsers = gridFor(safetyConfigRef.current.city.id).safeWalkUsers.map((u) => ({ ...u, origin: ensureLandCoordinate(u.origin), destination: ensureLandCoordinate(u.destination), status: 'waiting' as const, progress: 0, assignedDroneId: undefined }));
     setSafeWalkUsers(resetUsers);
     setSelectedSafeWalkUserId(null);
     activeRouteFeaturesRef.current.clear();
@@ -2759,7 +2948,21 @@ function App() {
 
       <motion.header className="glass-panel top-dock" initial={{ y: -26, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
         <div className="top-title">
-          <strong>Dashboard</strong>
+          <div className="top-title-row">
+            <strong>Dashboard</strong>
+            <label className="city-switch">
+              <MapPin size={14} />
+              <select
+                value={activeCityId}
+                onChange={(event) => switchCity(event.target.value)}
+                aria-label="Active city"
+              >
+                {(cities.length ? cities : builtinCitySummaries).map((city) => (
+                  <option key={city.id} value={city.id}>{city.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
           <span className={`sitl-pill${sitlAvailable ? ' live' : ''}`} title={sitlAvailable && sitlPhase ? `SITL bridge online - phase ${sitlPhase}` : 'SITL bridge offline - flights are simulated (GSAP)'}>
             <span className="sitl-pill-dot" />
             {sitlAvailable ? `SITL ${sitlPhase ?? 'LIVE'}` : 'SIM'}
@@ -3913,7 +4116,7 @@ function Metric({ icon, label, value, danger = false }: { icon?: React.ReactNode
   );
 }
 
-function stationNameForDrone(droneId: string, stations: SafetyConfig['stations'] = droneStations) {
+function stationNameForDrone(droneId: string, stations: SafetyConfig['stations'] = []) {
   return stations.find((station) => station.droneId === droneId)?.name || 'Standby station';
 }
 

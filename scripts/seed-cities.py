@@ -236,9 +236,43 @@ patiala = city_grid(
     ],
 )
 
+# ---------------------------------------------------------------------------
+# Mangalore / SJEC (Vamanjoor) — default city.  One tight patrol on the
+# college campus so a phone SOS at SJEC is answered by a nearby drone.
+mangalore = city_grid(
+    {"id": "mangalore", "name": "Mangalore", "country": "India", "center": [74.8925, 12.9055], "zoom": 13.4},
+    stations=[
+        {"id": "MLR-DST-01", "name": "SJEC Post", "coordinate": [74.8958, 12.9084], "droneId": "MLR-DRN-01"},
+        {"id": "MLR-DST-02", "name": "Kadri Post", "coordinate": [74.8568, 12.8894], "droneId": "MLR-DRN-02"},
+        {"id": "MLR-DST-03", "name": "Pumpwell Post", "coordinate": [74.8606, 12.8770], "droneId": "MLR-DRN-03"},
+        {"id": "MLR-DST-04", "name": "Hampankatta Post", "coordinate": [74.8426, 12.8706], "droneId": "MLR-DRN-04"},
+    ],
+    drones=[
+        {"id": "MLR-DRN-01", "label": "SJEC Watch", "stationId": "MLR-DST-01", "battery": 91, "response": "1.4 min", "status": "Patrol", "role": "Patrol", "position": [74.8958, 12.9084], "routeName": "SJEC - Vamanjoor loop", "route": [[74.8994, 12.9116], [74.8964, 12.9091], [74.8906, 12.9072], [74.8848, 12.9012], [74.8994, 12.9116]]},
+        {"id": "MLR-DRN-02", "label": "Kadri Watch", "stationId": "MLR-DST-02", "battery": 84, "response": "2.6 min", "status": "Patrol", "role": "Patrol", "position": [74.8568, 12.8894], "routeName": "Kadri - Nanthoor loop", "route": [[74.8565, 12.8890], [74.8520, 12.8955], [74.8412, 12.8868], [74.8565, 12.8890]]},
+        {"id": "MLR-DRN-03", "label": "Pumpwell Sentinel", "stationId": "MLR-DST-03", "battery": 87, "response": "2.3 min", "status": "Patrol", "role": "Patrol", "position": [74.8606, 12.8770], "routeName": "Pumpwell - Kankanady loop", "route": [[74.8608, 12.8772], [74.8550, 12.8705], [74.8812, 12.8875], [74.8608, 12.8772]]},
+        {"id": "MLR-DRN-04", "label": "Central Shield", "stationId": "MLR-DST-04", "battery": 80, "response": "3.0 min", "status": "Patrol", "role": "Patrol", "position": [74.8426, 12.8706], "routeName": "Hampankatta - Central loop", "route": [[74.8422, 12.8708], [74.8428, 12.8636], [74.8448, 12.8674], [74.8422, 12.8708]]},
+    ],
+    danger_zones=[
+        {"id": "MLR-101", "name": "SJEC campus quad", "category": "Campus", "severity": 0.7, "coordinate": [74.8994, 12.9116], "radiusM": 150, "ring": ring([74.8994, 12.9116], 0.004)},
+        {"id": "MLR-102", "name": "SJEC main gate", "category": "Campus", "severity": 0.82, "coordinate": [74.8964, 12.9091], "radiusM": 120, "ring": ring([74.8964, 12.9091], 0.003)},
+        {"id": "MLR-103", "name": "Vamanjoor junction", "category": "Junction", "severity": 0.78, "coordinate": [74.8906, 12.9072], "radiusM": 140, "ring": ring([74.8906, 12.9072], 0.004)},
+        {"id": "MLR-104", "name": "Bondel stretch", "category": "Road", "severity": 0.64, "coordinate": [74.8848, 12.9012], "radiusM": 140, "ring": ring([74.8848, 12.9012], 0.004)},
+        {"id": "MLR-105", "name": "Kadri Park approach", "category": "Recreation", "severity": 0.66, "coordinate": [74.8565, 12.8890], "radiusM": 150, "ring": ring([74.8565, 12.8890])},
+        {"id": "MLR-106", "name": "Nanthoor junction", "category": "Junction", "severity": 0.72, "coordinate": [74.8520, 12.8955], "radiusM": 140, "ring": ring([74.8520, 12.8955])},
+        {"id": "MLR-107", "name": "Bejai church road", "category": "Road", "severity": 0.6, "coordinate": [74.8412, 12.8868], "radiusM": 140, "ring": ring([74.8412, 12.8868])},
+        {"id": "MLR-108", "name": "Pumpwell circle", "category": "Junction", "severity": 0.8, "coordinate": [74.8608, 12.8772], "radiusM": 150, "ring": ring([74.8608, 12.8772])},
+        {"id": "MLR-109", "name": "Kankanady market", "category": "Market", "severity": 0.76, "coordinate": [74.8550, 12.8705], "radiusM": 150, "ring": ring([74.8550, 12.8705])},
+        {"id": "MLR-110", "name": "Padil underpass", "category": "Transit", "severity": 0.62, "coordinate": [74.8812, 12.8875], "radiusM": 140, "ring": ring([74.8812, 12.8875])},
+        {"id": "MLR-111", "name": "Hampankatta crowd", "category": "Market", "severity": 0.86, "coordinate": [74.8422, 12.8708], "radiusM": 150, "ring": ring([74.8422, 12.8708])},
+        {"id": "MLR-112", "name": "Mangalore Central forecourt", "category": "Transit", "severity": 0.84, "coordinate": [74.8428, 12.8636], "radiusM": 150, "ring": ring([74.8428, 12.8636])},
+        {"id": "MLR-113", "name": "KS Rao Road stretch", "category": "Road", "severity": 0.7, "coordinate": [74.8448, 12.8674], "radiusM": 140, "ring": ring([74.8448, 12.8674])},
+    ],
+)
+
 # New cities first (their re-save with prefixed ids frees any bare DST-01/DRN-01
 # ids a buggy earlier run left on them), then restore patiala's reference grid.
-for city in [chandigarh, amritsar, ludhiana, jalandhar, mohali]:
+for city in [mangalore, chandigarh, amritsar, ludhiana, jalandhar, mohali]:
     put(city["city"]["id"], city)
 
 print("Restoring patiala...")
