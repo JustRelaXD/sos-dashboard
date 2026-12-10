@@ -237,25 +237,26 @@ patiala = city_grid(
 )
 
 # ---------------------------------------------------------------------------
-# Mangalore / SJEC (Vamanjoor) — default city.  One tight patrol on the
-# college campus so a phone SOS at SJEC is answered by a nearby drone.
+# Mangalore / SJEC (Vamanjoor) — default city.  Patrol stays on the public
+# roads around the college, not on campus; a phone SOS at SJEC is still
+# answered by the nearby Vamanjoor drone.
 mangalore = city_grid(
     {"id": "mangalore", "name": "Mangalore", "country": "India", "center": [74.8925, 12.9055], "zoom": 13.4},
     stations=[
-        {"id": "MLR-DST-01", "name": "SJEC Post", "coordinate": [74.8958, 12.9084], "droneId": "MLR-DRN-01"},
+        {"id": "MLR-DST-01", "name": "Vamanjoor Post", "coordinate": [74.8918, 12.9068], "droneId": "MLR-DRN-01"},
         {"id": "MLR-DST-02", "name": "Kadri Post", "coordinate": [74.8568, 12.8894], "droneId": "MLR-DRN-02"},
         {"id": "MLR-DST-03", "name": "Pumpwell Post", "coordinate": [74.8606, 12.8770], "droneId": "MLR-DRN-03"},
         {"id": "MLR-DST-04", "name": "Hampankatta Post", "coordinate": [74.8426, 12.8706], "droneId": "MLR-DRN-04"},
     ],
     drones=[
-        {"id": "MLR-DRN-01", "label": "SJEC Watch", "stationId": "MLR-DST-01", "battery": 91, "response": "1.4 min", "status": "Patrol", "role": "Patrol", "position": [74.8958, 12.9084], "routeName": "SJEC - Vamanjoor loop", "route": [[74.8994, 12.9116], [74.8964, 12.9091], [74.8906, 12.9072], [74.8848, 12.9012], [74.8994, 12.9116]]},
+        {"id": "MLR-DRN-01", "label": "SJEC Watch", "stationId": "MLR-DST-01", "battery": 91, "response": "1.4 min", "status": "Patrol", "role": "Patrol", "position": [74.8918, 12.9068], "routeName": "SJEC - Vamanjoor loop", "route": [[74.8916, 12.9102], [74.8928, 12.9064], [74.8906, 12.9072], [74.8848, 12.9012], [74.8916, 12.9102]]},
         {"id": "MLR-DRN-02", "label": "Kadri Watch", "stationId": "MLR-DST-02", "battery": 84, "response": "2.6 min", "status": "Patrol", "role": "Patrol", "position": [74.8568, 12.8894], "routeName": "Kadri - Nanthoor loop", "route": [[74.8565, 12.8890], [74.8520, 12.8955], [74.8412, 12.8868], [74.8565, 12.8890]]},
         {"id": "MLR-DRN-03", "label": "Pumpwell Sentinel", "stationId": "MLR-DST-03", "battery": 87, "response": "2.3 min", "status": "Patrol", "role": "Patrol", "position": [74.8606, 12.8770], "routeName": "Pumpwell - Kankanady loop", "route": [[74.8608, 12.8772], [74.8550, 12.8705], [74.8812, 12.8875], [74.8608, 12.8772]]},
         {"id": "MLR-DRN-04", "label": "Central Shield", "stationId": "MLR-DST-04", "battery": 80, "response": "3.0 min", "status": "Patrol", "role": "Patrol", "position": [74.8426, 12.8706], "routeName": "Hampankatta - Central loop", "route": [[74.8422, 12.8708], [74.8428, 12.8636], [74.8448, 12.8674], [74.8422, 12.8708]]},
     ],
     danger_zones=[
-        {"id": "MLR-101", "name": "SJEC campus quad", "category": "Campus", "severity": 0.7, "coordinate": [74.8994, 12.9116], "radiusM": 150, "ring": ring([74.8994, 12.9116], 0.004)},
-        {"id": "MLR-102", "name": "SJEC main gate", "category": "Campus", "severity": 0.82, "coordinate": [74.8964, 12.9091], "radiusM": 120, "ring": ring([74.8964, 12.9091], 0.003)},
+        {"id": "MLR-101", "name": "Vamanjoor road", "category": "Road", "severity": 0.7, "coordinate": [74.8916, 12.9102], "radiusM": 120, "ring": ring([74.8916, 12.9102], 0.0025)},
+        {"id": "MLR-102", "name": "SJEC approach road", "category": "Road", "severity": 0.82, "coordinate": [74.8928, 12.9064], "radiusM": 120, "ring": ring([74.8928, 12.9064], 0.0025)},
         {"id": "MLR-103", "name": "Vamanjoor junction", "category": "Junction", "severity": 0.78, "coordinate": [74.8906, 12.9072], "radiusM": 140, "ring": ring([74.8906, 12.9072], 0.004)},
         {"id": "MLR-104", "name": "Bondel stretch", "category": "Road", "severity": 0.64, "coordinate": [74.8848, 12.9012], "radiusM": 140, "ring": ring([74.8848, 12.9012], 0.004)},
         {"id": "MLR-105", "name": "Kadri Park approach", "category": "Recreation", "severity": 0.66, "coordinate": [74.8565, 12.8890], "radiusM": 150, "ring": ring([74.8565, 12.8890])},
@@ -270,9 +271,41 @@ mangalore = city_grid(
     ],
 )
 
+# Instabox sandbox (Strasbourg host).  Redroid has no GPS; the phone app
+# posts this pin when location is missing so the nearby sandbox drone flies.
+instabox = city_grid(
+    {"id": "instabox", "name": "Instabox", "country": "France", "center": [7.7455, 48.5839], "zoom": 14.2},
+    stations=[
+        {"id": "IBX-DST-01", "name": "Sandbox Post", "coordinate": [7.7428, 48.5824], "droneId": "IBX-DRN-01"},
+        {"id": "IBX-DST-02", "name": "Cathedral Post", "coordinate": [7.7506, 48.5818], "droneId": "IBX-DRN-02"},
+        {"id": "IBX-DST-03", "name": "Station Post", "coordinate": [7.7348, 48.5850], "droneId": "IBX-DRN-03"},
+        {"id": "IBX-DST-04", "name": "Krutenau Post", "coordinate": [7.7550, 48.5790], "droneId": "IBX-DRN-04"},
+    ],
+    drones=[
+        {"id": "IBX-DRN-01", "label": "Sandbox Watch", "stationId": "IBX-DST-01", "battery": 93, "response": "1.2 min", "status": "Patrol", "role": "Patrol", "position": [7.7428, 48.5824], "routeName": "Sandbox - Kleber loop", "route": [[7.7412, 48.5806], [7.7478, 48.5826], [7.7404, 48.5834], [7.7412, 48.5806]]},
+        {"id": "IBX-DRN-02", "label": "Cathedral Watch", "stationId": "IBX-DST-02", "battery": 86, "response": "2.1 min", "status": "Patrol", "role": "Patrol", "position": [7.7506, 48.5818], "routeName": "Cathedral - Rohan loop", "route": [[7.7508, 48.5819], [7.7526, 48.5806], [7.7488, 48.5808], [7.7508, 48.5819]]},
+        {"id": "IBX-DRN-03", "label": "Station Sentinel", "stationId": "IBX-DST-03", "battery": 88, "response": "2.4 min", "status": "Patrol", "role": "Patrol", "position": [7.7348, 48.5850], "routeName": "Station - Les Halles loop", "route": [[7.7348, 48.5850], [7.7422, 48.5858], [7.7386, 48.5872], [7.7348, 48.5850]]},
+        {"id": "IBX-DRN-04", "label": "Krutenau Shield", "stationId": "IBX-DST-04", "battery": 81, "response": "2.8 min", "status": "Patrol", "role": "Patrol", "position": [7.7550, 48.5790], "routeName": "Krutenau - University loop", "route": [[7.7550, 48.5790], [7.7680, 48.5805], [7.7555, 48.5728], [7.7550, 48.5790]]},
+    ],
+    danger_zones=[
+        {"id": "IBX-101", "name": "Petite France lanes", "category": "Walkway", "severity": 0.72, "coordinate": [7.7412, 48.5806], "radiusM": 120, "ring": ring([7.7412, 48.5806], 0.0025)},
+        {"id": "IBX-102", "name": "Rue des Grandes Arcades", "category": "Road", "severity": 0.68, "coordinate": [7.7478, 48.5826], "radiusM": 120, "ring": ring([7.7478, 48.5826], 0.0025)},
+        {"id": "IBX-103", "name": "Ill river walk", "category": "Walkway", "severity": 0.6, "coordinate": [7.7404, 48.5834], "radiusM": 120, "ring": ring([7.7404, 48.5834], 0.0025)},
+        {"id": "IBX-104", "name": "Cathedral square", "category": "Market", "severity": 0.8, "coordinate": [7.7508, 48.5819], "radiusM": 140, "ring": ring([7.7508, 48.5819], 0.003)},
+        {"id": "IBX-105", "name": "Rohan Palace court", "category": "Recreation", "severity": 0.66, "coordinate": [7.7526, 48.5806], "radiusM": 120, "ring": ring([7.7526, 48.5806], 0.0025)},
+        {"id": "IBX-106", "name": "Gutenberg place", "category": "Junction", "severity": 0.7, "coordinate": [7.7488, 48.5808], "radiusM": 120, "ring": ring([7.7488, 48.5808], 0.0025)},
+        {"id": "IBX-107", "name": "Gare forecourt", "category": "Transit", "severity": 0.84, "coordinate": [7.7348, 48.5850], "radiusM": 140, "ring": ring([7.7348, 48.5850], 0.003)},
+        {"id": "IBX-108", "name": "Les Halles approach", "category": "Market", "severity": 0.74, "coordinate": [7.7422, 48.5858], "radiusM": 120, "ring": ring([7.7422, 48.5858], 0.0025)},
+        {"id": "IBX-109", "name": "Faubourg-de-Saverne", "category": "Road", "severity": 0.62, "coordinate": [7.7386, 48.5872], "radiusM": 120, "ring": ring([7.7386, 48.5872], 0.0025)},
+        {"id": "IBX-110", "name": "Krutenau night streets", "category": "Residential", "severity": 0.78, "coordinate": [7.7550, 48.5790], "radiusM": 140, "ring": ring([7.7550, 48.5790], 0.003)},
+        {"id": "IBX-111", "name": "University campus edge", "category": "Campus", "severity": 0.64, "coordinate": [7.7680, 48.5805], "radiusM": 140, "ring": ring([7.7680, 48.5805], 0.003)},
+        {"id": "IBX-112", "name": "Neudorf crossing", "category": "Junction", "severity": 0.6, "coordinate": [7.7555, 48.5728], "radiusM": 120, "ring": ring([7.7555, 48.5728], 0.0025)},
+    ],
+)
+
 # New cities first (their re-save with prefixed ids frees any bare DST-01/DRN-01
 # ids a buggy earlier run left on them), then restore patiala's reference grid.
-for city in [mangalore, chandigarh, amritsar, ludhiana, jalandhar, mohali]:
+for city in [mangalore, instabox, chandigarh, amritsar, ludhiana, jalandhar, mohali]:
     put(city["city"]["id"], city)
 
 print("Restoring patiala...")

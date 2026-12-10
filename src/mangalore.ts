@@ -1,10 +1,10 @@
 /**
  * Mangalore / SJEC (Vamanjoor) scenario.
  *
- * Coordinates are [lng, lat] (MapLibre order).  The primary patrol sits on
- * the St. Joseph Engineering College campus so a phone SOS at SJEC is answered
- * by a drone already flying that loop.  Patiala stays in patiala.ts and is
- * unchanged.
+ * Coordinates are [lng, lat] (MapLibre order).  The SJEC patrol flies the
+ * public roads around Vamanjoor, not the college grounds.  A phone SOS at
+ * SJEC is still answered by that nearby drone.  Patiala stays in patiala.ts
+ * and is unchanged.
  */
 
 import type { PatialaScenario } from './patiala';
@@ -13,7 +13,7 @@ import type { PatialaScenario } from './patiala';
 export const SJEC_COORDINATE: [number, number] = [74.89868, 12.91080];
 
 export const mangaloreConfig: PatialaScenario = {
-  version: 1,
+  version: 2,
   name: 'Mangalore',
   center: [74.8925, 12.9055],
   initialZoom: 13.4,
@@ -30,7 +30,7 @@ export const mangaloreConfig: PatialaScenario = {
     { id: 'MLR-DRN-04', label: 'Central Shield', battery: 80, response: '3.0 min' },
   ],
   stations: [
-    { id: 'MLR-DST-01', name: 'SJEC Post', coordinate: [74.8958, 12.9084] },
+    { id: 'MLR-DST-01', name: 'Vamanjoor Post', coordinate: [74.8918, 12.9068] },
     { id: 'MLR-DST-02', name: 'Kadri Post', coordinate: [74.8568, 12.8894] },
     { id: 'MLR-DST-03', name: 'Pumpwell Post', coordinate: [74.8606, 12.8770] },
     { id: 'MLR-DST-04', name: 'Hampankatta Post', coordinate: [74.8426, 12.8706] },
@@ -42,8 +42,8 @@ export const mangaloreConfig: PatialaScenario = {
       droneId: 'MLR-DRN-01',
       stationId: 'MLR-DST-01',
       dangerZones: [
-        { id: 'MLR-101', label: 'SJEC campus quad', coordinate: [74.8994, 12.9116], severity: 0.7, category: 'Campus' },
-        { id: 'MLR-102', label: 'SJEC main gate', coordinate: [74.8964, 12.9091], severity: 0.82, category: 'Campus' },
+        { id: 'MLR-101', label: 'Vamanjoor road', coordinate: [74.8916, 12.9102], severity: 0.7, category: 'Road' },
+        { id: 'MLR-102', label: 'SJEC approach road', coordinate: [74.8928, 12.9064], severity: 0.82, category: 'Road' },
         { id: 'MLR-103', label: 'Vamanjoor junction', coordinate: [74.8906, 12.9072], severity: 0.78, category: 'Junction' },
         { id: 'MLR-104', label: 'Bondel stretch', coordinate: [74.8848, 12.9012], severity: 0.64, category: 'Road' },
       ],
@@ -83,7 +83,7 @@ export const mangaloreConfig: PatialaScenario = {
     },
   ],
   heatPoints: [
-    [12.9108, 74.8987, 1],
+    [12.9102, 74.8916, 1],
     [12.9072, 74.8906, 0.82],
     [12.8890, 74.8565, 0.7],
     [12.8772, 74.8608, 0.78],
@@ -92,7 +92,7 @@ export const mangaloreConfig: PatialaScenario = {
     [12.9012, 74.8848, 0.6],
   ],
   patrolPoints: [
-    { id: 'MLR-PAT-01', name: 'SJEC main gate', coordinate: [74.8964, 12.9091], sequence: 1 },
+    { id: 'MLR-PAT-01', name: 'SJEC approach road', coordinate: [74.8928, 12.9064], sequence: 1 },
     { id: 'MLR-PAT-02', name: 'Vamanjoor junction', coordinate: [74.8906, 12.9072], sequence: 2 },
     { id: 'MLR-PAT-03', name: 'Kadri Park', coordinate: [74.8565, 12.8890], sequence: 3 },
     { id: 'MLR-PAT-04', name: 'Pumpwell circle', coordinate: [74.8608, 12.8772], sequence: 4 },

@@ -70,6 +70,7 @@ export interface PatialaScenario {
   /** bump when the danger zones / routes change so cached patrol loops refresh */
   version: number;
   name: string;
+  country?: string;
   center: CoordinatePair;
   initialZoom: number;
   bounds: { west: number; east: number; south: number; north: number };

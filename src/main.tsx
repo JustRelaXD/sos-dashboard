@@ -50,6 +50,7 @@ import {
 import { dispatchSitlMission, getSitlStatus, subscribeSitlTelemetry, type SitlPhase } from './sitl';
 import { patialaConfig, type PatialaScenario } from './patiala';
 import { mangaloreConfig } from './mangalore';
+import { instaboxConfig } from './instabox';
 import { fetchPhoneStatus, resolvePhoneSos } from './phoneSos';
 import './studio.css';
 
@@ -177,7 +178,7 @@ type LocalGrid = {
 
 function reserveIdFor(cityId: string, index: number) {
   if (cityId === 'patiala') return `RSV-${String(index + 1).padStart(2, '0')}`;
-  const slug = cityId === 'mangalore' ? 'MLR' : cityId.slice(0, 3).toUpperCase();
+  const slug = cityId === 'mangalore' ? 'MLR' : cityId === 'instabox' ? 'IBX' : cityId.slice(0, 3).toUpperCase();
   return `${slug}-RSV-${String(index + 1).padStart(2, '0')}`;
 }
 
@@ -242,7 +243,7 @@ function localGridFrom(scenario: PatialaScenario, cityId: string): LocalGrid {
   );
   return {
     config: {
-      city: { id: cityId, name: scenario.name, country: 'India', center: scenario.center, zoom: scenario.initialZoom },
+      city: { id: cityId, name: scenario.name, country: scenario.country || 'India', center: scenario.center, zoom: scenario.initialZoom },
       stations,
       drones,
       patrolPoints: scenario.patrolPoints,
@@ -260,12 +261,14 @@ function localGridFrom(scenario: PatialaScenario, cityId: string): LocalGrid {
 
 const LOCAL_GRIDS: Record<string, LocalGrid> = {
   mangalore: localGridFrom(mangaloreConfig, 'mangalore'),
-  patiala: localGridFrom(patialaConfig, 'patiala')
+  patiala: localGridFrom(patialaConfig, 'patiala'),
+  instabox: localGridFrom(instaboxConfig, 'instabox')
 };
 
 const CORRIDORS_BY_CITY: Record<string, PatialaScenario['corridors']> = {
   mangalore: mangaloreConfig.corridors,
-  patiala: patialaConfig.corridors
+  patiala: patialaConfig.corridors,
+  instabox: instaboxConfig.corridors
 };
 
 function gridFor(cityId: string): LocalGrid {
@@ -287,7 +290,7 @@ function mergeCityLists(remote: CitySummary[]): CitySummary[] {
   const byId = new Map<string, CitySummary>();
   builtinCitySummaries.forEach((city) => byId.set(city.id, city));
   remote.forEach((city) => byId.set(city.id, city));
-  const preferred = [DEFAULT_CITY_ID, 'patiala'];
+  const preferred = [DEFAULT_CITY_ID, 'patiala', 'instabox'];
   const rest = [...byId.values()].filter((city) => !preferred.includes(city.id));
   return [...preferred.map((id) => byId.get(id)).filter((city): city is CitySummary => Boolean(city)), ...rest];
 }
@@ -573,13 +576,12 @@ function App() {
   const [activeCityId, setActiveCityId] = useState<string>(() => {
     try { return window.localStorage.getItem('sos-dashboard:activeCity') || DEFAULT_CITY_ID; } catch { return DEFAULT_CITY_ID; }
   });
+  const activeCityIdRef = useRef(activeCityId);
+  activeCityIdRef.current = activeCityId;
   const [heatPoints, setHeatPoints] = useState(() => gridFor(DEFAULT_CITY_ID).heatPoints);
   const [cities, setCities] = useState<CitySummary[]>(builtinCitySummaries);
   // Local ArduPilot SITL bridge status (polled).  Dispatch uses the ref so it
-  // always reads the freshest value without re-subscribing effects; the state
-  // only drives the small SITL/SIM pill in the top bar.
-  const [sitlAvailable, setSitlAvailable] = useState(false);
-  const [sitlPhase, setSitlPhase] = useState<SitlPhase | null>(null);
+  // always reads the freshest value without re-subscribing effects.
   const sitlStatusRef = useRef<{ available: boolean; phase: SitlPhase | null }>({ available: false, phase: null });
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioTab, setStudioTab] = useState<StudioTab>('city');
@@ -590,7 +592,7 @@ function App() {
     { time: '01:12', label: 'Patrol route refresh', detail: '4 drones assigned to safety corridors.' },
     { time: '02:48', label: 'Video AI standby', detail: 'YOLOv8 service listed for backend integration.' }
   ]);
-  const [toast, setToast] = useState('Syncing Mangalore command grid...');
+  const [toast, setToast] = useState('');
   const [routeProgress, setRouteProgress] = useState(0);
   const [safeWalk, setSafeWalk] = useState<SafeWalk>({ origin: null, destination: null, eta: 0, status: 'Select origin on map' });
   const [operationsOpen, setOperationsOpen] = useState(false);
@@ -606,6 +608,7 @@ function App() {
   const [activeSosIds, setActiveSosIds] = useState<string[]>([]);
   const sosBannerTimersRef = useRef<number[]>([]);
   const phoneUserBySosIdRef = useRef(new globalThis.Map<string, string>());
+  const handledPhoneSosRef = useRef(new globalThis.Set<string>());
   const beginSosRef = useRef<(alert: Alert, showPostArrivalBanners?: boolean) => boolean>(() => false);
   const [sosLog, setSosLog] = useState<SosLogEntry[]>([]);
   const [sosLogExpanded, setSosLogExpanded] = useState(false);
@@ -632,15 +635,14 @@ function App() {
     let cancelled = false;
     let settled = false;
 
-    const applyLocal = (cityId: string, message: string) => {
+    const applyLocal = (cityId: string, _message: string) => {
       const local = gridFor(cityId);
-      setOperatingBounds(local.config.city.center);
+      demoBounds = { ...local.bounds };
       setSafetyConfig(local.config);
       setDrones(local.drones);
       setHeatPoints(local.heatPoints);
       setAlerts(local.alerts.map((alert) => ({ ...alert, coordinate: ensureLandCoordinate(alert.coordinate) })));
       setSafeWalkUsers(local.safeWalkUsers.map((user) => ({ ...user, origin: ensureLandCoordinate(user.origin), destination: ensureLandCoordinate(user.destination) })));
-      setToast(message);
       mapRef.current?.easeTo({ center: local.config.city.center, zoom: local.config.city.zoom, duration: 900 });
     };
 
@@ -674,10 +676,10 @@ function App() {
           setAlerts(local.alerts.map((alert) => ({ ...alert, coordinate: ensureLandCoordinate(alert.coordinate) })));
           setSafeWalkUsers(local.safeWalkUsers.map((user) => ({ ...user, origin: ensureLandCoordinate(user.origin), destination: ensureLandCoordinate(user.destination) })));
         }
-        setOperatingBounds(config.city.center);
+        if (LOCAL_GRIDS[activeCityId]) demoBounds = { ...LOCAL_GRIDS[activeCityId].bounds };
+        else setOperatingBounds(config.city.center);
         setSafetyConfig(config);
         setDrones(config.drones);
-        setToast(`${config.city.name} command grid loaded`);
         mapRef.current?.easeTo({ center: config.city.center, zoom: config.city.zoom, duration: 900 });
       })
       .catch(() => {
@@ -711,6 +713,21 @@ function App() {
   };
 
   const switchCity = (cityId: string) => {
+    if (cityId === activeCityIdRef.current) return;
+    sosResponsesRef.current.forEach((response, id) => {
+      handledPhoneSosRef.current.add(id);
+      response.tweens.forEach((tween) => tween.kill());
+      response.timers.forEach((timer) => window.clearTimeout(timer));
+    });
+    phoneUserBySosIdRef.current.forEach((_, id) => handledPhoneSosRef.current.add(id));
+    sosResponsesRef.current.clear();
+    busyDronesRef.current.clear();
+    sosBannerTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    sosBannerTimersRef.current = [];
+    setSosBanner(null);
+    setSosTargetVisible(false);
+    setActiveSosIds([]);
+    setToast('');
     persistActiveCity(cityId);
     setActiveCityId(cityId);
   };
@@ -742,8 +759,6 @@ function App() {
       if (cancelled) return;
       const available = Boolean(status?.ok && status.connected);
       sitlStatusRef.current = { available, phase: status?.phase ?? null };
-      setSitlAvailable(available);
-      setSitlPhase(status?.phase ?? null);
     };
     void poll();
     const timer = window.setInterval(() => void poll(), 5000);
@@ -1430,10 +1445,7 @@ function App() {
       const waypoints = result.waypoints.map((waypoint) => [waypoint.lon, waypoint.lat] as Coordinate);
       if (waypoints.length >= 2) return { waypoints, zonesCrossed: result.zones_crossed ?? [], warning: result.warning ?? null };
       return fallbackDirect();
-    } catch (err) {
-      if (plannerRef.current.online) {
-        setToast(`Planner error (${err instanceof PlannerError ? err.message : 'request failed'}) - using direct route`);
-      }
+    } catch {
       return fallbackDirect();
     }
   }
@@ -1542,13 +1554,11 @@ function App() {
     if (!isPlannerConfigured()) {
       plannerRef.current.online = false;
       setPlannerOnline(false);
-      setToast('Planner API not configured - using straight-line fallback');
       return;
     }
     const health = await fetchHealth();
     plannerRef.current.online = Boolean(health);
     setPlannerOnline(Boolean(health));
-    setToast(health ? `Route planner online (v${health.version}) - SOS and safe-walk routes optimized` : 'Planner API unreachable - SOS and safe walk use straight-line fallback');
     try {
       // The backend hosts the all-india snapshot; request only the zones
       // overlapping the operating bounds so the browser gets the local
@@ -2053,13 +2063,34 @@ function App() {
 
   beginSosRef.current = beginSosSequence;
 
-  function maybeRelocateFleet(target: Coordinate) {
+  function cityNear(target: Coordinate): string | null {
+    let bestId: string | null = null;
+    let bestKm = Infinity;
+    for (const [id, grid] of Object.entries(LOCAL_GRIDS)) {
+      const km = turf.distance(turf.point(grid.config.city.center), turf.point(target), { units: 'kilometers' });
+      if (!Number.isFinite(km) || km >= bestKm) continue;
+      bestKm = km;
+      bestId = id;
+    }
+    return bestId && bestKm < 12 ? bestId : null;
+  }
+
+  /** Returns false when the command grid is switching cities so the next
+   *  phone-SOS poll can dispatch against the matching fleet. */
+  function maybeRelocateFleet(target: Coordinate): boolean {
+    const known = cityNear(target);
+    if (known && known !== activeCityIdRef.current) {
+      const local = gridFor(known);
+      demoBounds = { ...local.bounds };
+      switchCity(known);
+      return false;
+    }
     const currentCenter = safetyConfigRef.current.city.center;
     const km = turf.distance(turf.point(currentCenter), turf.point(target), { units: 'kilometers' });
     if (!Number.isFinite(km) || km < 12) {
       setOperatingBounds(currentCenter);
       mapRef.current?.easeTo({ center: target, zoom: Math.max(safetyConfigRef.current.city.zoom, 13), duration: 700 });
-      return;
+      return true;
     }
     const next = relocateConfigTo(safetyConfigRef.current, target);
     setOperatingBounds(target);
@@ -2072,8 +2103,8 @@ function App() {
     });
     setSafetyConfig(next);
     setDrones(next.drones);
-    setToast(`Patrol grid moved to the caller (${km.toFixed(1)} km from previous city center)`);
     mapRef.current?.easeTo({ center: target, zoom: 13.2, duration: 900 });
+    return true;
   }
 
   useEffect(() => {
@@ -2089,6 +2120,7 @@ function App() {
         const sosId = mission.event_id || `phone-${mission.user_id}`;
         const coordinate: Coordinate = [loc.longitude, loc.latitude];
         phoneUserBySosIdRef.current.set(sosId, mission.user_id);
+        if (handledPhoneSosRef.current.has(sosId) && !sosResponsesRef.current.has(sosId)) continue;
         if (sosResponsesRef.current.has(sosId)) {
           const response = sosResponsesRef.current.get(sosId);
           if (response) response.alert.coordinate = coordinate;
@@ -2097,8 +2129,8 @@ function App() {
         }
         const label = (data.recent_sos_events || []).find((event) => event.user_id === mission.user_id)?.display_name
           || mission.user_id;
-        maybeRelocateFleet(coordinate);
-        beginSosRef.current({
+        if (!maybeRelocateFleet(coordinate)) continue;
+        const started = beginSosRef.current({
           id: sosId,
           label,
           priority: 'Critical',
@@ -2106,6 +2138,7 @@ function App() {
           coordinate,
           time: 'Just now'
         });
+        if (started) handledPhoneSosRef.current.add(sosId);
       }
     };
     poll();
@@ -2948,27 +2981,21 @@ function App() {
 
       <motion.header className="glass-panel top-dock" initial={{ y: -26, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
         <div className="top-title">
-          <div className="top-title-row">
-            <strong>Dashboard</strong>
-            <label className="city-switch">
-              <MapPin size={14} />
-              <select
-                value={activeCityId}
-                onChange={(event) => switchCity(event.target.value)}
-                aria-label="Active city"
-              >
-                {(cities.length ? cities : builtinCitySummaries).map((city) => (
-                  <option key={city.id} value={city.id}>{city.name}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <span className={`sitl-pill${sitlAvailable ? ' live' : ''}`} title={sitlAvailable && sitlPhase ? `SITL bridge online - phase ${sitlPhase}` : 'SITL bridge offline - flights are simulated (GSAP)'}>
-            <span className="sitl-pill-dot" />
-            {sitlAvailable ? `SITL ${sitlPhase ?? 'LIVE'}` : 'SIM'}
-          </span>
+          <strong>Safe Skies</strong>
         </div>
         <div className="top-actions">
+          <label className="city-switch">
+            <MapPin size={14} />
+            <select
+              value={activeCityId}
+              onChange={(event) => switchCity(event.target.value)}
+              aria-label="Active city"
+            >
+              {(cities.length ? cities : builtinCitySummaries).map((city) => (
+                <option key={city.id} value={city.id}>{city.name}</option>
+              ))}
+            </select>
+          </label>
           <button
             className={operationsOpen ? 'pill active' : 'pill'}
             type="button"
@@ -3080,9 +3107,11 @@ function App() {
       <IncidentLogs cityId={activeCityId} />
 
       <AnimatePresence>
-        <motion.div className="toast" key={toast} initial={{ y: 18, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }}>
-          {toast}
-        </motion.div>
+        {toast ? (
+          <motion.div className="toast" key={toast} initial={{ y: 18, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }}>
+            {toast}
+          </motion.div>
+        ) : null}
       </AnimatePresence>
     </div>
   );
