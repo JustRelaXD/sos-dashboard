@@ -50,6 +50,14 @@ app.get('/api/planner-config', (_req, res) => {
   });
 });
 
+app.get('/api/sos-backend', (_req, res) => {
+  res.json({
+    url: process.env.SOS_BACKEND_URL
+      || process.env.VITE_SOS_BACKEND_URL
+      || 'https://sos-lkt9.eu1.netbird.services'
+  });
+});
+
 app.use((error, _req, res, _next) => {
   console.error(error);
   res.status(error.status || 500).json({ error: error.message || 'Unexpected server error' });

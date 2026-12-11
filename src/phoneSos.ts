@@ -31,6 +31,9 @@ export type PhoneStatus = {
   active_missions?: PhoneMission[];
 };
 
+const FALLBACK_SOS_BACKEND = 'https://sos-lkt9.eu1.netbird.services';
+let runtimeBackend = '';
+
 export function phoneBackendUrl(): string {
   try {
     const stored = window.localStorage.getItem('sos-dashboard:phoneBackend');
@@ -40,13 +43,27 @@ export function phoneBackendUrl(): string {
   }
   const env = import.meta.env.VITE_SOS_BACKEND_URL;
   if (env) return String(env).replace(/\/$/, '');
+  if (runtimeBackend) return runtimeBackend;
   if (typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     return 'http://localhost:5000';
   }
-  return '';
+  return FALLBACK_SOS_BACKEND;
+}
+
+async function loadRuntimeBackend() {
+  if (runtimeBackend || import.meta.env.VITE_SOS_BACKEND_URL) return;
+  try {
+    const response = await fetch('/api/sos-backend');
+    if (!response.ok) return;
+    const data = await response.json() as { url?: string };
+    if (data.url) runtimeBackend = String(data.url).replace(/\/$/, '');
+  } catch {
+    /* vite-only local has no API process */
+  }
 }
 
 export async function fetchPhoneStatus(): Promise<PhoneStatus | null> {
+  await loadRuntimeBackend();
   const base = phoneBackendUrl();
   if (!base) return null;
   try {
