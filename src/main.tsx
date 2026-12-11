@@ -417,6 +417,12 @@ function isPoolDrone(drone: Drone) {
 
 /** How long the SITL copter loiters over the SOS target before returning. */
 const SITL_LOITER_SECONDS = 30;
+/** Seconds for one full patrol ring. Higher = slower street cruise. */
+function patrolCycleDuration(index: number) {
+  return 48 + Math.max(0, index) * 10;
+}
+/** SOS on-scene orbit, kept tight around the caller. */
+const SOS_ORBIT_RADIUS_KM = 0.005;
 
 /** Map a live SITL phase onto the dashboard's Drone status field. */
 function sitlStatusForPhase(phase: SitlPhase): Drone['status'] {
@@ -1345,7 +1351,7 @@ function App() {
   function startPatrols(nextDrones: Drone[]) {
     nextDrones.forEach((drone, index) => {
       if (drone.status !== 'Patrol' || isPoolDrone(drone)) return;
-      const baseDuration = 24 + index * 5;
+      const baseDuration = patrolCycleDuration(index);
       runPatrolLoop(drone, drone.route, index, baseDuration, liveDronePositionsRef.current.get(drone.id));
     });
   }
@@ -1685,7 +1691,7 @@ function App() {
     if (response) response.coverageDroneId = coverage.reserve.id;
     const reserveIndex = safetyConfigRef.current.drones.findIndex((drone) => drone.id === coverage.reserve.id);
     const patrolIndex = Math.max(0, safetyConfigRef.current.drones.findIndex((drone) => drone.id === patrolDrone.id));
-    const cycleDuration = 24 + patrolIndex * 5;
+    const cycleDuration = patrolCycleDuration(patrolIndex);
     busyDronesRef.current.add(coverage.reserve.id);
     setDroneMarkerVisible(coverage.reserve.id, true);
     setDrones((current) => current.map((drone) => drone.id === coverage.reserve.id
@@ -1947,7 +1953,7 @@ function App() {
             patrolDrone,
             patrolDrone.route,
             patrolIndex,
-            24 + patrolIndex * 5,
+            patrolCycleDuration(patrolIndex),
             resumePath ? undefined : currentPosition,
             releaseCoverage,
             resumePath
@@ -2113,6 +2119,14 @@ function App() {
     const poll = async () => {
       const data = await fetchPhoneStatus();
       if (cancelled || !data) return;
+      const livePhoneIds = new Set(
+        (data.active_missions || []).map((mission) => mission.event_id || `phone-${mission.user_id}`)
+      );
+      for (const [sosId] of Array.from(phoneUserBySosIdRef.current.entries())) {
+        if (!livePhoneIds.has(sosId) && sosResponsesRef.current.has(sosId)) {
+          completeSosResponse(sosId);
+        }
+      }
       for (const mission of data.active_missions || []) {
         const loc = mission.current_location;
         if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) continue;
@@ -2127,8 +2141,8 @@ function App() {
           setAlerts((current) => current.map((alert) => alert.id === sosId ? { ...alert, coordinate } : alert));
           continue;
         }
-        const label = (data.recent_sos_events || []).find((event) => event.user_id === mission.user_id)?.display_name
-          || mission.user_id;
+        const fromEvent = (data.recent_sos_events || []).find((event) => event.user_id === mission.user_id)?.display_name;
+        const label = (mission.display_name || fromEvent || '').trim() || 'Safe Skies user';
         if (!maybeRelocateFleet(coordinate)) continue;
         const started = beginSosRef.current({
           id: sosId,
@@ -2402,7 +2416,7 @@ function App() {
       const legStart = routeLine.geometry.coordinates[0] as Coordinate;
       const tween = gsap.to(flight.progress, {
         value: 1,
-        duration: Math.min(15, Math.max(2, distanceKm * 2.8)),
+        duration: Math.min(18, Math.max(2.4, distanceKm * 3.4)),
         ease: 'power1.inOut',
         onStart: () => {
           if (!flight.started) {
@@ -2456,8 +2470,7 @@ function App() {
             if (!sosResponsesRef.current.has(sosId)) return;
 
             // Start circling the target
-            const circleRadiusKm = 0.12; // 120 meters
-            const circlePolygon = turf.circle(safeTarget, circleRadiusKm, { steps: 36, units: 'kilometers' });
+            const circlePolygon = turf.circle(safeTarget, SOS_ORBIT_RADIUS_KM, { steps: 48, units: 'kilometers' });
             const circleCoords = circlePolygon.geometry.coordinates[0] as Coordinate[];
             const circleLine = turf.lineString(ensureLandRoute(circleCoords), { type: 'orbit' });
             const circleDistance = turf.length(circleLine, { units: 'kilometers' });
@@ -2469,7 +2482,7 @@ function App() {
             const transitionProgress = { value: 0 };
             const transitionTween = gsap.to(transitionProgress, {
               value: 1,
-              duration: 2.5,
+              duration: 0.8,
               ease: 'power1.inOut',
               onUpdate: () => {
                 const point = turf.along(transitionRoute, transitionProgress.value * transitionDist, { units: 'kilometers' });
@@ -2479,7 +2492,7 @@ function App() {
                 const circleProgress = { value: 0 };
                 const orbitTween = gsap.to(circleProgress, {
                   value: 1,
-                  duration: 10, // Faster orbit
+                  duration: 14,
                   repeat: -1,
                   ease: 'none',
                   onUpdate: () => {
@@ -2756,13 +2769,13 @@ function App() {
                           },
                           onComplete: () => {
                             const patrolIndex = Math.max(0, safetyConfig.drones.findIndex((d) => d.id === nearest.id));
-                            runPatrolLoop(droneData, safeRoute, patrolIndex, 24 + patrolIndex * 5);
+                            runPatrolLoop(droneData, safeRoute, patrolIndex, patrolCycleDuration(patrolIndex));
                           }
                         });
                         patrolTweensRef.current.set(nearest.id, flyTween);
                       } else {
                         const patrolIndex = Math.max(0, safetyConfig.drones.findIndex((d) => d.id === nearest.id));
-                        runPatrolLoop(droneData, safeRoute, patrolIndex, 24 + patrolIndex * 5);
+                        runPatrolLoop(droneData, safeRoute, patrolIndex, patrolCycleDuration(patrolIndex));
                       }
                     }
                   });
@@ -3145,8 +3158,7 @@ function SosDemo({ timeline, progress, runSosDemo, endSosResponse, activeSos, so
           {activeSos.map((sos) => (
             <div className="sos-active-row" key={sos.id}>
               <span className="sos-active-info">
-                <strong>{sos.id}</strong>
-                <small>{sos.label}</small>
+                <strong>{sos.label}</strong>
                 <em>{sos.droneId ? `drone ${sos.droneId}` : 'assigning drone'}</em>
               </span>
               <button className="sos-end-action" type="button" onClick={() => endSosResponse(sos.id)}>

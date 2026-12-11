@@ -19,6 +19,7 @@ export type PhoneSosEvent = {
 
 export type PhoneMission = {
   user_id: string;
+  display_name?: string;
   drone_id?: string;
   status?: string;
   event_id?: string;
