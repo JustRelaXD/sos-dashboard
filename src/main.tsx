@@ -2469,41 +2469,33 @@ function App() {
             // start an orbit after the response has already been ended.
             if (!sosResponsesRef.current.has(sosId)) return;
 
-            // Start circling the target
-            const circlePolygon = turf.circle(safeTarget, SOS_ORBIT_RADIUS_KM, { steps: 48, units: 'kilometers' });
-            const circleCoords = circlePolygon.geometry.coordinates[0] as Coordinate[];
-            const circleLine = turf.lineString(ensureLandRoute(circleCoords), { type: 'orbit' });
-            const circleDistance = turf.length(circleLine, { units: 'kilometers' });
+            const liveCenter = (): Coordinate => {
+              const live = sosResponsesRef.current.get(sosId)?.alert.coordinate;
+              if (live && Number.isFinite(live[0]) && Number.isFinite(live[1])) return live;
+              return safeTarget;
+            };
+            const orbitPoint = (progress: number): Coordinate => {
+              const bearing = (progress % 1) * 360;
+              const point = turf.destination(
+                turf.point(liveCenter()),
+                SOS_ORBIT_RADIUS_KM,
+                bearing,
+                { units: 'kilometers' }
+              );
+              return point.geometry.coordinates as Coordinate;
+            };
 
-            // Transition from caller center to the orbit path smoothly
-            const transitionRoute = turf.lineString([safeTarget, circleCoords[0]]);
-            const transitionDist = turf.length(transitionRoute, { units: 'kilometers' });
-
-            const transitionProgress = { value: 0 };
-            const transitionTween = gsap.to(transitionProgress, {
+            const circleProgress = { value: 0 };
+            const orbitTween = gsap.to(circleProgress, {
               value: 1,
-              duration: 0.8,
-              ease: 'power1.inOut',
+              duration: 14,
+              repeat: -1,
+              ease: 'none',
               onUpdate: () => {
-                const point = turf.along(transitionRoute, transitionProgress.value * transitionDist, { units: 'kilometers' });
-                if (marker) updateDronePosition(droneId, point.geometry.coordinates as Coordinate, false);
-              },
-              onComplete: () => {
-                const circleProgress = { value: 0 };
-                const orbitTween = gsap.to(circleProgress, {
-                  value: 1,
-                  duration: 14,
-                  repeat: -1,
-                  ease: 'none',
-                  onUpdate: () => {
-                    const point = turf.along(circleLine, (circleProgress.value % 1) * circleDistance, { units: 'kilometers' });
-                    if (marker) updateDronePosition(droneId, point.geometry.coordinates as Coordinate, false);
-                  }
-                });
-                trackSosTween(sosId, orbitTween);
+                if (marker) updateDronePosition(droneId, orbitPoint(circleProgress.value), false);
               }
             });
-            trackSosTween(sosId, transitionTween);
+            trackSosTween(sosId, orbitTween);
           });
 
           if (showPostArrivalBanners) {
