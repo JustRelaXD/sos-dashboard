@@ -2464,39 +2464,56 @@ function App() {
             routeKm: Math.round(flight.totalKm * 1000) / 1000
           });
 
-          fadeAndRemoveSosRoute(map, sosId, ['active-route-glow', 'active-route'], () => {
-            // The operator may end SOS while the arrival route is fading. Do not
-            // start an orbit after the response has already been ended.
-            if (!sosResponsesRef.current.has(sosId)) return;
+          fadeAndRemoveSosRoute(map, sosId, ['active-route-glow', 'active-route']);
 
-            const liveCenter = (): Coordinate => {
-              const live = sosResponsesRef.current.get(sosId)?.alert.coordinate;
-              if (live && Number.isFinite(live[0]) && Number.isFinite(live[1])) return live;
-              return safeTarget;
-            };
-            const orbitPoint = (progress: number): Coordinate => {
-              const bearing = (progress % 1) * 360;
-              const point = turf.destination(
-                turf.point(liveCenter()),
-                SOS_ORBIT_RADIUS_KM,
-                bearing,
-                { units: 'kilometers' }
-              );
-              return point.geometry.coordinates as Coordinate;
-            };
+          if (!sosResponsesRef.current.has(sosId)) return;
 
-            const circleProgress = { value: 0 };
-            const orbitTween = gsap.to(circleProgress, {
-              value: 1,
-              duration: 14,
-              repeat: -1,
-              ease: 'none',
-              onUpdate: () => {
-                if (marker) updateDronePosition(droneId, orbitPoint(circleProgress.value), false);
-              }
-            });
-            trackSosTween(sosId, orbitTween);
+          const liveCenter = (): Coordinate => {
+            const live = sosResponsesRef.current.get(sosId)?.alert.coordinate;
+            if (live && Number.isFinite(live[0]) && Number.isFinite(live[1])) return live;
+            return safeTarget;
+          };
+          const orbitPoint = (bearing: number): Coordinate => {
+            const point = turf.destination(
+              turf.point(liveCenter()),
+              SOS_ORBIT_RADIUS_KM,
+              bearing,
+              { units: 'kilometers' }
+            );
+            return point.geometry.coordinates as Coordinate;
+          };
+
+          const from = liveDronePositionsRef.current.get(droneId) || safeTarget;
+          const joinBearing = turf.bearing(turf.point(liveCenter()), turf.point(from));
+          const joinPoint = orbitPoint(joinBearing);
+          const joinLine = turf.lineString([from, joinPoint]);
+          const joinKm = Math.max(turf.length(joinLine, { units: 'kilometers' }), 0.0001);
+          const joinProgress = { value: 0 };
+          const joinTween = gsap.to(joinProgress, {
+            value: 1,
+            duration: Math.min(2.2, Math.max(0.5, joinKm * 18)),
+            ease: 'none',
+            onUpdate: () => {
+              const along = turf.along(joinLine, joinKm * joinProgress.value, { units: 'kilometers' });
+              if (marker) updateDronePosition(droneId, along.geometry.coordinates as Coordinate, false);
+            },
+            onComplete: () => {
+              if (!sosResponsesRef.current.has(sosId)) return;
+              const startFrac = ((joinBearing % 360) + 360) % 360 / 360;
+              const circleProgress = { value: startFrac };
+              const orbitTween = gsap.to(circleProgress, {
+                value: startFrac + 1,
+                duration: 14,
+                repeat: -1,
+                ease: 'none',
+                onUpdate: () => {
+                  if (marker) updateDronePosition(droneId, orbitPoint((circleProgress.value % 1) * 360), false);
+                }
+              });
+              trackSosTween(sosId, orbitTween);
+            }
           });
+          trackSosTween(sosId, joinTween);
 
           if (showPostArrivalBanners) {
             // Sequential post-arrival banners (timers scoped to this response so
