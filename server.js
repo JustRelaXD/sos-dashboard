@@ -54,7 +54,7 @@ app.get('/api/sos-backend', (_req, res) => {
   res.json({
     url: process.env.SOS_BACKEND_URL
       || process.env.VITE_SOS_BACKEND_URL
-      || 'https://sos-lkt9.eu1.netbird.services'
+      || 'https://safeskies.eu1.netbird.services'
   });
 });
 
