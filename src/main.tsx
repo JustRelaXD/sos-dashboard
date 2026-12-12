@@ -572,6 +572,9 @@ function App() {
   // Drones currently committed to a response - excluded from new dispatches
   // even before React re-renders their status.
   const busyDronesRef = useRef(new globalThis.Set<string>());
+  // One airborne cover per patrol loop. Extra spares used to stack on the
+  // same ring because each SOS treated "reserve is busy" as "launch another".
+  const routeCoverageRef = useRef(new globalThis.Map<string, string>());
   // Route line features per SOS call (multiple concurrent routes share the
   // single `activeRoute` map source).
   const activeRouteFeaturesRef = useRef(new globalThis.Map<string, GeoJSON.Feature<GeoJSON.LineString>>());
@@ -735,6 +738,7 @@ function App() {
     phoneUserBySosIdRef.current.forEach((_, id) => handledPhoneSosRef.current.add(id));
     sosResponsesRef.current.clear();
     busyDronesRef.current.clear();
+    routeCoverageRef.current.clear();
     sosBannerTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     sosBannerTimersRef.current = [];
     setSosBanner(null);
@@ -1301,11 +1305,12 @@ function App() {
             if (resumePathQueue.length >= 2) {
               moveToSegment();
             } else {
-              // Reached the ring start - continue with the normal segments;
-              // the first ring segment completion releases the coverage.
               resumePathQueue = undefined;
               resumeCoordinate = undefined;
-              firstSegment = true;
+              if (firstSegment) {
+                onFirstSegmentComplete?.();
+                firstSegment = false;
+              }
               moveToSegment();
             }
           }
@@ -1315,7 +1320,7 @@ function App() {
         return;
       }
 
-      const from = firstSegment && resumeCoordinate ? resumeCoordinate : waypoints[segmentIndex];
+      const from = resumeCoordinate ? resumeCoordinate : waypoints[segmentIndex];
       const to = waypoints[segmentIndex + 1];
       const distance = turf.distance(turf.point(from), turf.point(to), { units: 'kilometers' });
       const duration = Math.max(0.2, distance / speed);
@@ -1341,9 +1346,11 @@ function App() {
         },
         onComplete: () => {
           publishDronePosition(drone.id, to, true);
-          if (firstSegment) onFirstSegmentComplete?.();
-          firstSegment = false;
           resumeCoordinate = undefined;
+          if (firstSegment) {
+            onFirstSegmentComplete?.();
+            firstSegment = false;
+          }
           segmentIndex = (segmentIndex + 1) % segmentCount;
           moveToSegment();
         }
@@ -1627,7 +1634,7 @@ function App() {
     // (designated reserve or a spare free) are candidates - otherwise the
     // patrol loop would be left unpatrolled while the drone responds.
     const availableDrones = dronesRef.current
-      .filter((drone) => drone.status === 'Patrol' && !isPoolDrone(drone) && !busyDronesRef.current.has(drone.id) && Boolean(getReserveDroneForPatrol(drone)))
+      .filter((drone) => drone.status === 'Patrol' && !isPoolDrone(drone) && !busyDronesRef.current.has(drone.id) && Boolean(coveringIdForPatrol(drone.id) || getReserveDroneForPatrol(drone)))
       .map((drone) => ({
         drone,
         sourceCoordinate: ensureLandCoordinate(liveDronePositionsRef.current.get(drone.id) || drone.position),
@@ -1677,32 +1684,150 @@ function App() {
     };
   }
 
+  function stationForDrone(droneId: string) {
+    const drone = dronesRef.current.find((item) => item.id === droneId)
+      || safetyConfigRef.current.drones.find((item) => item.id === droneId);
+    if (!drone) return undefined;
+    return safetyConfigRef.current.stations.find((item) =>
+      item.reserveDroneId === droneId || item.id === drone.stationId || item.droneId === droneId);
+  }
+
+  function coveringIdForPatrol(patrolDroneId: string) {
+    const mapped = routeCoverageRef.current.get(patrolDroneId);
+    if (mapped) {
+      const drone = dronesRef.current.find((item) => item.id === mapped);
+      if (drone && drone.status !== 'Standby') return mapped;
+    }
+    const leftover = dronesRef.current.find((drone) =>
+      isPoolDrone(drone) && drone.status !== 'Standby' && drone.coverageForDroneId === patrolDroneId);
+    if (leftover) return leftover.id;
+    const patrol = dronesRef.current.find((item) => item.id === patrolDroneId);
+    if (!patrol || patrol.route.length < 2) return undefined;
+    const line = turf.lineString(ensureLandRoute(patrol.route));
+    const nearLoop = dronesRef.current.find((drone) => {
+      if (!isPoolDrone(drone) || drone.status === 'Standby') return false;
+      const pos = liveDronePositionsRef.current.get(drone.id) || drone.position;
+      const snapped = turf.nearestPointOnLine(line, turf.point(pos), { units: 'kilometers' });
+      return Number(snapped.properties.dist || 0) < 0.08;
+    });
+    return nearLoop?.id;
+  }
+
+  function officialAirbornePoolIds() {
+    const ids = new Set<string>();
+    routeCoverageRef.current.forEach((coverageId) => ids.add(coverageId));
+    sosResponsesRef.current.forEach((response) => {
+      if (response.coverageDroneId) ids.add(response.coverageDroneId);
+      if (response.stationDroneId) ids.add(response.stationDroneId);
+    });
+    return ids;
+  }
+
+  function parkPoolDrone(droneId: string) {
+    const station = stationForDrone(droneId);
+    const stationPosition = station ? ensureLandCoordinate(station.coordinate) : undefined;
+    patrolTweensRef.current.get(droneId)?.kill();
+    patrolTweensRef.current.delete(droneId);
+    if (stationPosition) {
+      liveDronePositionsRef.current.set(droneId, stationPosition);
+      droneMarkersRef.current.get(droneId)?.setLngLat(stationPosition);
+    }
+    setDroneMarkerVisible(droneId, false);
+    setDrones((current) => current.map((drone) => drone.id === droneId
+      ? {
+        ...drone,
+        status: 'Standby' as const,
+        response: 'standby',
+        position: stationPosition || drone.position,
+        coverageForDroneId: drone.role === 'Spare' ? null : drone.coverageForDroneId
+      }
+      : drone));
+    busyDronesRef.current.delete(droneId);
+  }
+
+  function sendPoolDroneHome(droneId: string, sosId: string) {
+    const station = stationForDrone(droneId);
+    if (station) {
+      patrolTweensRef.current.get(droneId)?.kill();
+      patrolTweensRef.current.delete(droneId);
+      void returnDroneToStation(droneId, station, sosId);
+      return;
+    }
+    parkPoolDrone(droneId);
+  }
+
+  function recallUnauthorizedPoolDrones(sosId: string) {
+    const keep = officialAirbornePoolIds();
+    dronesRef.current.forEach((drone) => {
+      if (!isPoolDrone(drone) || drone.status === 'Standby' || keep.has(drone.id)) return;
+      parkPoolDrone(drone.id);
+    });
+  }
+
+  function recallRouteCoverage(patrolDroneId: string, sosId: string) {
+    const official = routeCoverageRef.current.get(patrolDroneId);
+    routeCoverageRef.current.delete(patrolDroneId);
+    dronesRef.current.forEach((drone) => {
+      if (!isPoolDrone(drone) || drone.status === 'Standby') return;
+      const onThisRoute = drone.coverageForDroneId === patrolDroneId || drone.id === official;
+      if (!onThisRoute) return;
+      if (drone.id === official) sendPoolDroneHome(drone.id, sosId);
+      else parkPoolDrone(drone.id);
+    });
+  }
+
   function getReserveDroneForPatrol(patrolDrone: Drone) {
     const station = safetyConfigRef.current.stations.find((item) => item.id === patrolDrone.stationId || item.droneId === patrolDrone.id);
     if (!station) return undefined;
+    const existingId = coveringIdForPatrol(patrolDrone.id);
+    if (existingId) {
+      const existing = dronesRef.current.find((drone) => drone.id === existingId);
+      if (existing) return { reserve: existing, station, alreadyCovering: true as const };
+    }
     const reserve = station.reserveDroneId
-      ? dronesRef.current.find((drone) => drone.id === station.reserveDroneId && drone.status === 'Standby')
+      ? dronesRef.current.find((drone) => drone.id === station.reserveDroneId && drone.status === 'Standby' && !busyDronesRef.current.has(drone.id))
       : undefined;
     if (reserve && reserve.role === 'Reserve') return { reserve, station };
-    // The designated reserve is away covering another call - fall back to a
-    // spare parked at this station so patrol coverage never runs out.
     const spare = dronesRef.current.find((drone) =>
       drone.role === 'Spare' && drone.stationId === station.id && drone.status === 'Standby' && !busyDronesRef.current.has(drone.id));
     return spare ? { reserve: spare, station } : undefined;
   }
 
   function startReserveCoverage(patrolDrone: Drone, sosId: string) {
+    const existingId = coveringIdForPatrol(patrolDrone.id);
+    const response = sosResponsesRef.current.get(sosId);
+    if (existingId) {
+      routeCoverageRef.current.set(patrolDrone.id, existingId);
+      if (response) response.coverageDroneId = existingId;
+      busyDronesRef.current.add(existingId);
+      recallUnauthorizedPoolDrones(sosId);
+      return true;
+    }
     const coverage = getReserveDroneForPatrol(patrolDrone);
     if (!coverage || !mapRef.current) return false;
-    const response = sosResponsesRef.current.get(sosId);
+    if ('alreadyCovering' in coverage && coverage.alreadyCovering) {
+      routeCoverageRef.current.set(patrolDrone.id, coverage.reserve.id);
+      if (response) response.coverageDroneId = coverage.reserve.id;
+      busyDronesRef.current.add(coverage.reserve.id);
+      recallUnauthorizedPoolDrones(sosId);
+      return true;
+    }
     if (response) response.coverageDroneId = coverage.reserve.id;
+    routeCoverageRef.current.set(patrolDrone.id, coverage.reserve.id);
     const reserveIndex = safetyConfigRef.current.drones.findIndex((drone) => drone.id === coverage.reserve.id);
     const patrolIndex = Math.max(0, safetyConfigRef.current.drones.findIndex((drone) => drone.id === patrolDrone.id));
     const cycleDuration = patrolCycleDuration(patrolIndex);
     busyDronesRef.current.add(coverage.reserve.id);
     setDroneMarkerVisible(coverage.reserve.id, true);
     setDrones((current) => current.map((drone) => drone.id === coverage.reserve.id
-      ? { ...drone, status: 'Dispatching', response: `covering ${patrolDrone.routeName}` }
+      ? {
+        ...drone,
+        status: 'Dispatching',
+        response: `covering ${patrolDrone.routeName}`,
+        coverageForDroneId: patrolDrone.id,
+        route: patrolDrone.route,
+        routeName: patrolDrone.routeName
+      }
       : drone));
     runPatrolLoop(
       coverage.reserve,
@@ -1714,6 +1839,7 @@ function App() {
         ? { ...drone, status: 'Patrol', response: 'route coverage' }
         : drone))
     );
+    recallUnauthorizedPoolDrones(sosId);
     return true;
   }
 
@@ -1729,8 +1855,15 @@ function App() {
     if (!marker) {
       liveDronePositionsRef.current.set(droneId, stationPosition);
       setDrones((current) => current.map((drone) => drone.id === droneId
-        ? { ...drone, status: 'Standby', response: 'standby', position: stationPosition }
+        ? {
+          ...drone,
+          status: 'Standby',
+          response: 'standby',
+          position: stationPosition,
+          coverageForDroneId: drone.role === 'Spare' ? null : drone.coverageForDroneId
+        }
         : drone));
+      busyDronesRef.current.delete(droneId);
       return;
     }
     const start = marker.getLngLat();
@@ -1754,11 +1887,19 @@ function App() {
         element.dataset.reserveStandby = 'true';
         element.style.display = 'none';
         setDrones((current) => current.map((drone) => drone.id === droneId
-          ? { ...drone, status: 'Standby', response: 'standby', position: stationPosition }
+          ? {
+            ...drone,
+            status: 'Standby',
+            response: 'standby',
+            position: stationPosition,
+            coverageForDroneId: drone.role === 'Spare' ? null : drone.coverageForDroneId
+          }
           : drone));
         busyDronesRef.current.delete(droneId);
+        patrolTweensRef.current.delete(droneId);
       }
     });
+    patrolTweensRef.current.set(droneId, tween);
     const response = sosResponsesRef.current.get(sosId);
     if (response) response.tweens.push(tween);
   }
@@ -1909,23 +2050,12 @@ function App() {
     response.tweens = [];
 
     const { patrolDroneId, stationDroneId, coverageDroneId } = response;
-    // The dispatched drone may be a designated reserve OR a spare from the
-    // pool - both are found by their own station reference, not just the
-    // station's reserveDroneId column.
-    const stationForDrone = (droneId: string) => {
-      const drone = dronesRef.current.find((item) => item.id === droneId)
-        || safetyConfigRef.current.drones.find((item) => item.id === droneId);
-      if (!drone) return undefined;
-      return safetyConfigRef.current.stations.find((item) =>
-        item.reserveDroneId === droneId || item.id === drone.stationId || item.droneId === droneId);
-    };
     const station = stationDroneId ? stationForDrone(stationDroneId) : undefined;
-    const coverageStation = coverageDroneId ? stationForDrone(coverageDroneId) : undefined;
 
     const releaseCoverage = () => {
-      if (!coverageDroneId || !coverageStation) return;
-      patrolTweensRef.current.get(coverageDroneId)?.kill();
-      returnDroneToStation(coverageDroneId, coverageStation, sosId);
+      if (patrolDroneId) recallRouteCoverage(patrolDroneId, sosId);
+      else if (coverageDroneId) sendPoolDroneHome(coverageDroneId, sosId);
+      recallUnauthorizedPoolDrones(sosId);
     };
 
     // A station-dispatched reserve has no patrol handoff; return it directly.
@@ -1934,8 +2064,9 @@ function App() {
       returnDroneToStation(stationDroneId, station, sosId);
     }
 
-    // Resume the original patrol from its live position. The reserve is only
-    // released after the patrol loop completes its first rejoin segment.
+    // Resume the original patrol from its live position. Coverage stays on
+    // the ring until this drone is actually back on it, then every extra
+    // cover on that loop is sent home — not just this SOS's spare.
     if (patrolDroneId) {
       const patrolDrone = dronesRef.current.find((drone) => drone.id === patrolDroneId)
         || safetyConfigRef.current.drones.find((drone) => drone.id === patrolDroneId);
@@ -1947,26 +2078,27 @@ function App() {
           ? { ...drone, status: 'Patrol', response: 'patrol' }
           : drone));
         const patrolIndex = Math.max(0, safetyConfigRef.current.drones.findIndex((drone) => drone.id === patrolDroneId));
-        // Route the rejoin through the planner so the drone does not cut
-        // across red no-fly zones while returning to its patrol ring.  The
-        // response cleanup below must not wait for the plan, so this runs
-        // fire-and-forget (straight-line fallback when the planner is
-        // unreachable).  The reserve is still released once the drone is
-        // back on the ring (first ring segment complete).
         void (async () => {
-          const rejoin = await planPath(currentPosition, patrolDrone.route[0]);
-          const resumePath = rejoin.waypoints.length >= 2 ? rejoin.waypoints : undefined;
+          let resumePath: Coordinate[] | undefined;
+          try {
+            const rejoin = await planPath(currentPosition, patrolDrone.route[0]);
+            if (rejoin.waypoints.length >= 2) resumePath = rejoin.waypoints;
+          } catch { /* straight-line join from live position */ }
           runPatrolLoop(
             patrolDrone,
             patrolDrone.route,
             patrolIndex,
             patrolCycleDuration(patrolIndex),
             resumePath ? undefined : currentPosition,
-            releaseCoverage,
+            () => {
+              busyDronesRef.current.delete(patrolDroneId);
+              releaseCoverage();
+            },
             resumePath
           );
         })();
       } else {
+        busyDronesRef.current.delete(patrolDroneId);
         releaseCoverage();
       }
     } else {
@@ -1976,9 +2108,7 @@ function App() {
     removeActiveRouteForSos(sosId);
     setRouteProgress(0);
     sosResponsesRef.current.delete(sosId);
-    busyDronesRef.current.delete(patrolDroneId || '');
     busyDronesRef.current.delete(stationDroneId || '');
-    busyDronesRef.current.delete(coverageDroneId || '');
     syncActiveSosUi();
     setAlerts((current) => current.map((alert) => alert.id === sosId ? { ...alert, status: 'Resolved' } : alert));
     pushSosLog({
@@ -2060,6 +2190,7 @@ function App() {
     setToast(`${dispatch.drone.id} dispatched to ${nextAlert.id}`);
     if (!showPostArrivalBanners) setSosBanner('🛰️ SOS Active — monitoring caller');
     if (dispatch.usesPatrolDrone) startReserveCoverage(dispatch.drone, nextAlert.id);
+    else recallUnauthorizedPoolDrones(nextAlert.id);
     dispatchDrone(nextAlert.id, dispatch.drone.id, target, 'Dispatching', showPostArrivalBanners, dispatch.sourceCoordinate);
     setSosTargetVisible(true);
     pushSosLog({
