@@ -13,7 +13,7 @@ import type { PatialaScenario } from './patiala';
 export const SJEC_COORDINATE: [number, number] = [74.89868, 12.91080];
 
 export const mangaloreConfig: PatialaScenario = {
-  version: 2,
+  version: 3,
   name: 'Mangalore',
   center: [74.8925, 12.9055],
   initialZoom: 13.4,
@@ -67,7 +67,7 @@ export const mangaloreConfig: PatialaScenario = {
       dangerZones: [
         { id: 'MLR-108', label: 'Pumpwell circle', coordinate: [74.8608, 12.8772], severity: 0.8, category: 'Junction' },
         { id: 'MLR-109', label: 'Kankanady market', coordinate: [74.8550, 12.8705], severity: 0.76, category: 'Market' },
-        { id: 'MLR-110', label: 'Padil underpass', coordinate: [74.8812, 12.8875], severity: 0.62, category: 'Transit' },
+        { id: 'MLR-110', label: 'Valencia junction', coordinate: [74.8586, 12.8724], severity: 0.62, category: 'Junction' },
       ],
     },
     {

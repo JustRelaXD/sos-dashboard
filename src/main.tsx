@@ -271,6 +271,39 @@ const CORRIDORS_BY_CITY: Record<string, PatialaScenario['corridors']> = {
   instabox: instaboxConfig.corridors
 };
 
+/** Keep live / saved pins aligned with the authored corridor seeds so a stale
+ *  far-away zone cannot stretch a patrol hull after a layout tweak. */
+function overlayAuthoredDangerZones(config: SafetyConfig): SafetyConfig {
+  const corridors = CORRIDORS_BY_CITY[config.city.id];
+  if (!corridors?.length) return config;
+  const seeds = new Map(corridors.flatMap((item) => item.dangerZones.map((zone) => [zone.id, zone])));
+  const seen = new Set<string>();
+  const dangerZones = config.dangerZones.map((zone) => {
+    const seed = seeds.get(zone.id);
+    if (!seed) return zone;
+    seen.add(zone.id);
+    return {
+      ...zone,
+      name: seed.label,
+      category: seed.category,
+      severity: seed.severity,
+      coordinate: seed.coordinate
+    };
+  });
+  seeds.forEach((seed, id) => {
+    if (seen.has(id)) return;
+    dangerZones.push({
+      id: seed.id,
+      name: seed.label,
+      category: seed.category,
+      severity: seed.severity,
+      coordinate: seed.coordinate,
+      radiusM: 170
+    });
+  });
+  return { ...config, dangerZones };
+}
+
 function gridFor(cityId: string): LocalGrid {
   return LOCAL_GRIDS[cityId] ?? LOCAL_GRIDS[DEFAULT_CITY_ID];
 }
@@ -529,10 +562,32 @@ function zonesForPatrolDrone(drone: Drone, config: SafetyConfig): { station: Saf
     const nearby = config.dangerZones.filter((zone) => nearestStationId(zone.coordinate, config.stations) === station.id);
     return { station, zones: nearby };
   }
-  const corridorZoneIds = new Set(corridor?.dangerZones.map((zone) => zone.id) ?? []);
-  const corridorZones = config.dangerZones.filter((zone) => corridorZoneIds.has(zone.id));
+  const corridorZones: SafetyConfig['dangerZones'] = (corridor?.dangerZones ?? []).map((seed) => {
+    const live = config.dangerZones.find((zone) => zone.id === seed.id);
+    return {
+      id: seed.id,
+      name: seed.label,
+      category: seed.category,
+      severity: seed.severity,
+      coordinate: seed.coordinate,
+      radiusM: live?.radiusM ?? 170,
+      ring: live?.ring ?? null
+    };
+  });
   const claimedIds = new Set(corridors.flatMap((item) => item.dangerZones.map((zone) => zone.id)));
-  const extras = config.dangerZones.filter((zone) => !claimedIds.has(zone.id) && nearestStationId(zone.coordinate, config.stations) === station.id);
+  const centroid: Coordinate = corridorZones.length
+    ? [
+      corridorZones.reduce((sum, zone) => sum + zone.coordinate[0], 0) / corridorZones.length,
+      corridorZones.reduce((sum, zone) => sum + zone.coordinate[1], 0) / corridorZones.length
+    ]
+    : station.coordinate;
+  // Unclaimed pins only join a loop if they sit close to it. A far outlier
+  // (Kulshekar / Padil on the Pumpwell ring) used to stretch the hull across town.
+  const extras = config.dangerZones.filter((zone) => {
+    if (claimedIds.has(zone.id)) return false;
+    if (nearestStationId(zone.coordinate, config.stations) !== station.id) return false;
+    return turf.distance(turf.point(centroid), turf.point(zone.coordinate), { units: 'kilometers' }) <= 1.2;
+  });
   return { station, zones: [...corridorZones, ...extras] };
 }
 
@@ -694,8 +749,9 @@ function App() {
         }
         if (LOCAL_GRIDS[activeCityId]) demoBounds = { ...LOCAL_GRIDS[activeCityId].bounds };
         else setOperatingBounds(config.city.center);
-        setSafetyConfig(config);
-        setDrones(config.drones);
+        const nextConfig = overlayAuthoredDangerZones(config);
+        setSafetyConfig(nextConfig);
+        setDrones(nextConfig.drones);
         mapRef.current?.easeTo({ center: config.city.center, zoom: config.city.zoom, duration: 900 });
       })
       .catch(() => {
