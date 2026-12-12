@@ -15,6 +15,7 @@
   --green: #059669;
   --shadow: 0 22px 70px rgba(15, 23, 42, 0.16);
   --logs-width: 40vw;
+  --left-rail: min(420px, calc(60vw - 32px));
 }
 
 body.logs-collapsed {
@@ -694,19 +695,18 @@ p {
   display: none;
 }
 
-/* SOS Emergency Banner — pinned to the map (left 60%), not the viewport center
-   where it sat on the split with the incident log. */
+/* SOS banner sits on the map, just right of the left operations rail. */
 .sos-banner {
   position: fixed;
   top: 86px;
-  left: 16px;
-  z-index: 50;
+  left: calc(16px + var(--left-rail) + 12px);
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 10px;
   width: max-content;
-  max-width: min(420px, calc(60vw - 32px));
+  max-width: min(380px, calc(100vw - var(--logs-width) - var(--left-rail) - 56px));
   padding: 12px 18px;
   border-radius: 12px;
   border: 2px solid rgba(225, 29, 72, 0.5);
@@ -951,8 +951,8 @@ p {
   }
 
   .sos-banner {
-    left: 12px;
-    max-width: calc(60vw - 24px);
+    left: calc(12px + min(390px, calc(100vw - 32px)) + 12px);
+    max-width: min(340px, calc(100vw - var(--logs-width) - 48px));
   }
 }
 
@@ -1006,6 +1006,8 @@ p {
   }
 
   .sos-banner {
+    top: auto;
+    bottom: 16px;
     left: 10px;
     max-width: calc(100vw - 20px);
   }
