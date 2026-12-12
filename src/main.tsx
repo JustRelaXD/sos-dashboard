@@ -423,6 +423,13 @@ function patrolCycleDuration(index: number) {
 }
 /** SOS on-scene orbit, kept tight around the caller. */
 const SOS_ORBIT_RADIUS_KM = 0.005;
+/** Small civilian quad cruise (~32.1 km/h). Used for SOS transit, returns, and patrol. */
+const DRONE_CRUISE_KMH = 32.1;
+const DRONE_CRUISE_KM_PER_SEC = DRONE_CRUISE_KMH / 3600;
+function cruiseDurationSeconds(distanceKm: number) {
+  const km = Number.isFinite(distanceKm) ? Math.max(0, distanceKm) : 0;
+  return Math.max(1.2, km / DRONE_CRUISE_KM_PER_SEC);
+}
 
 /** Map a live SITL phase onto the dashboard's Drone status field. */
 function sitlStatusForPhase(phase: SitlPhase): Drone['status'] {
@@ -1246,7 +1253,7 @@ function App() {
     const totalDistance = segmentDistances.reduce((sum, value) => sum + value, 0);
     if (totalDistance < 0.001) return;
 
-    const speed = totalDistance / cycleDuration;
+    const speed = DRONE_CRUISE_KM_PER_SEC;
     // A planner-routed rejoin path (returning from an SOS) is played through
     // first, so the drone reaches its ring without cutting across red
     // no-fly zones; the ring then starts at waypoints[0], where the path ends.
@@ -1399,7 +1406,7 @@ function App() {
       goal_lat: to[1],
       goal_lon: to[0],
       altitude_m: 80,
-      speed_mps: 15,
+      speed_mps: DRONE_CRUISE_KMH / 3.6,
       safety_margin_m: 0,
       snap_start_goal: true,
       // A fixed grid resolution from the Command Studio forces that grid;
@@ -1734,8 +1741,8 @@ function App() {
     const returnProgress = { value: 0 };
     const tween = gsap.to(returnProgress, {
       value: 1,
-      duration: Math.min(8, Math.max(2.5, returnDistance * 2.8)),
-      ease: 'power1.inOut',
+      duration: cruiseDurationSeconds(returnDistance),
+      ease: 'none',
       onUpdate: () => {
         const point = turf.along(returnRoute, returnDistance * returnProgress.value, { units: 'kilometers' });
         updateDronePosition(droneId, point.geometry.coordinates as Coordinate, false);
@@ -2416,8 +2423,8 @@ function App() {
       const legStart = routeLine.geometry.coordinates[0] as Coordinate;
       const tween = gsap.to(flight.progress, {
         value: 1,
-        duration: Math.min(18, Math.max(2.4, distanceKm * 3.4)),
-        ease: 'power1.inOut',
+        duration: cruiseDurationSeconds(distanceKm),
+        ease: 'none',
         onStart: () => {
           if (!flight.started) {
             flight.started = true;
@@ -2491,7 +2498,7 @@ function App() {
           const joinProgress = { value: 0 };
           const joinTween = gsap.to(joinProgress, {
             value: 1,
-            duration: Math.min(2.2, Math.max(0.5, joinKm * 18)),
+            duration: cruiseDurationSeconds(joinKm),
             ease: 'none',
             onUpdate: () => {
               const along = turf.along(joinLine, joinKm * joinProgress.value, { units: 'kilometers' });
@@ -2681,8 +2688,8 @@ function App() {
 
     const pickupTween = gsap.to(pickupProgress, {
       value: 1,
-      duration: Math.min(10, Math.max(4, pickupDistance * 2.4)),
-      ease: 'power1.inOut',
+      duration: cruiseDurationSeconds(pickupDistance),
+      ease: 'none',
       onUpdate: () => {
         const currentDist = pickupDistance * pickupProgress.value;
         const point = turf.along(pickupRoute, currentDist, { units: 'kilometers' });
@@ -2738,8 +2745,8 @@ function App() {
 
               const returnTween = gsap.to(returnProgress, {
                 value: 1,
-                duration: Math.min(10, Math.max(4, returnDistance * 2.4)),
-                ease: 'power1.inOut',
+                duration: cruiseDurationSeconds(returnDistance),
+                ease: 'none',
                 onUpdate: () => {
                   const currentDist = returnDistance * returnProgress.value;
                   const point = turf.along(returnRoute, currentDist, { units: 'kilometers' });
@@ -2770,7 +2777,7 @@ function App() {
                         const flyProgress = { value: 0 };
                         const flyTween = gsap.to(flyProgress, {
                           value: 1,
-                          duration: Math.max(2, flyDist * 2.5),
+                          duration: cruiseDurationSeconds(flyDist),
                           ease: 'power1.inOut',
                           onUpdate: () => {
                             const pt = turf.along(flyToStart, flyProgress.value * flyDist, { units: 'kilometers' });
@@ -2882,8 +2889,8 @@ function App() {
     const pickupProgress = { value: 0 };
     dispatchTweenRef.current = gsap.to(pickupProgress, {
       value: 1,
-      duration: Math.min(10, Math.max(4, dispatchDistance * 2.4)),
-      ease: 'power1.inOut',
+      duration: cruiseDurationSeconds(dispatchDistance),
+      ease: 'none',
       onStart: () => {
         setRouteProgress(0);
         setDrones((current) => current.map((item) => item.id === droneId ? { ...item, status: 'Dispatching', response: 'to user' } : item));
