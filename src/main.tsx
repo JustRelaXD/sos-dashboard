@@ -424,7 +424,7 @@ function patrolCycleDuration(index: number) {
 /** SOS on-scene orbit, kept tight around the caller. */
 const SOS_ORBIT_RADIUS_KM = 0.005;
 /** Small civilian quad cruise. Fast enough to read on the map, still not a sprint. */
-const DRONE_CRUISE_KMH = 100;
+const DRONE_CRUISE_KMH = 130;
 const DRONE_CRUISE_KM_PER_SEC = DRONE_CRUISE_KMH / 3600;
 function cruiseDurationSeconds(distanceKm: number) {
   const km = Number.isFinite(distanceKm) ? Math.max(0, distanceKm) : 0;
