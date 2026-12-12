@@ -32,7 +32,7 @@ export type PhoneStatus = {
   active_missions?: PhoneMission[];
 };
 
-const FALLBACK_SOS_BACKEND = 'https://sos-lkt9.eu1.netbird.services';
+const FALLBACK_SOS_BACKEND = 'https://sos-7lfe.eu1.netbird.services';
 let runtimeBackend = '';
 
 export function phoneBackendUrl(): string {
