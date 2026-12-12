@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search, ArrowRight, MapPin, Shield, Camera, Video } from 'lucide-react';
+import { Search, ArrowRight, MapPin, Shield, Camera, Video, PanelRightClose, PanelRightOpen } from 'lucide-react';
 
 /** Media stays local during demos and can later point at a remote storage adapter. */
 type MediaAsset = {
@@ -238,6 +238,9 @@ export function IncidentLogs({ cityId = 'patiala' }: { cityId?: string }) {
   const [activeSeverities, setActiveSeverities] = useState<Set<string>>(new Set());
   const [hoveredMedia, setHoveredMedia] = useState<string | null>(null);
   const [failedMedia, setFailedMedia] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('sos-dashboard:logsCollapsed') === '1'; } catch { return false; }
+  });
 
   /** Load incident reports for the active city from Neon
    *  (GET /api/safety/incidents?cityId=...), falling back to the embedded demo
@@ -262,6 +265,17 @@ export function IncidentLogs({ cityId = 'patiala' }: { cityId?: string }) {
     window.addEventListener('sos-incident-updated', onUpdate);
     return () => window.removeEventListener('sos-incident-updated', onUpdate);
   }, [refreshIncidents]);
+
+  useEffect(() => {
+    document.body.classList.toggle('logs-collapsed', collapsed);
+    try { window.localStorage.setItem('sos-dashboard:logsCollapsed', collapsed ? '1' : '0'); } catch { /* private mode */ }
+    window.dispatchEvent(new Event('incident-logs-toggled'));
+    const later = window.setTimeout(() => window.dispatchEvent(new Event('incident-logs-toggled')), 280);
+    return () => {
+      window.clearTimeout(later);
+      document.body.classList.remove('logs-collapsed');
+    };
+  }, [collapsed]);
 
   const markMediaFailed = (incidentId: string) => {
     setFailedMedia((current) => new Set(current).add(incidentId));
@@ -308,7 +322,18 @@ export function IncidentLogs({ cityId = 'patiala' }: { cityId?: string }) {
   const resolvedCount = incidents.filter((i) => i.status === 'Resolved').length;
 
   return (
-    <aside className="incident-logs-panel">
+    <aside className={`incident-logs-panel${collapsed ? ' collapsed' : ''}`}>
+      <button
+        className="il-collapse"
+        type="button"
+        onClick={() => setCollapsed((current) => !current)}
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Show incident logs' : 'Hide incident logs'}
+        title={collapsed ? 'Show incident logs' : 'Hide incident logs'}
+      >
+        {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+        {collapsed && <span>Logs</span>}
+      </button>
       <div className="il-header">
         <div className="il-header-text">
           <span className="il-eyebrow">EVENT STREAM</span>

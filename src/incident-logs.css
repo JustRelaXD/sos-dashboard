@@ -9,7 +9,7 @@
   z-index: 7;
   display: flex;
   flex-direction: column;
-  width: 40vw;
+  width: var(--logs-width, 40vw);
   height: 100vh;
   overflow: auto;
   border-left: 1px solid rgba(15, 23, 42, 0.12);
@@ -33,12 +33,60 @@
 }
 
 /* Header */
+.il-collapse {
+  position: absolute;
+  top: 18px;
+  right: 16px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 8px;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.il-collapse:hover {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(224, 242, 254, 0.92);
+}
+
+.incident-logs-panel.collapsed {
+  width: 0;
+  overflow: visible;
+  border-left: 0;
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.incident-logs-panel.collapsed .il-collapse {
+  pointer-events: auto;
+  position: fixed;
+  top: 86px;
+  right: 16px;
+  min-height: 38px;
+  padding: 0 12px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+}
+
+.incident-logs-panel.collapsed > :not(.il-collapse) {
+  display: none;
+}
+
 .il-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 15px;
   padding: 29px 28px 21px;
+  padding-right: 58px;
 }
 
 .il-header-text {
@@ -974,6 +1022,18 @@
     height: 42vh;
     border-left: 0;
     border-top: 1px solid rgba(15, 23, 42, 0.12);
+  }
+
+  .incident-logs-panel.collapsed {
+    width: 100%;
+    height: 0;
+    border-top: 0;
+  }
+
+  .incident-logs-panel.collapsed .il-collapse {
+    top: auto;
+    bottom: 16px;
+    right: 16px;
   }
 
   .il-filter-menu {

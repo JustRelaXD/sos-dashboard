@@ -966,6 +966,16 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const resizeMap = () => mapRef.current?.resize();
+    window.addEventListener('incident-logs-toggled', resizeMap);
+    window.addEventListener('resize', resizeMap);
+    return () => {
+      window.removeEventListener('incident-logs-toggled', resizeMap);
+      window.removeEventListener('resize', resizeMap);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!mapReady) return;
     if (activeView === 'sos') {
       setSosTargetVisible(true);
